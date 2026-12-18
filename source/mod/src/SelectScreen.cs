@@ -44,6 +44,20 @@ namespace FlagellantMod
             if (mine != null) mine.color = sel ? DiamondOn : DiamondOff;
         }
 
+        /// the frames round the Martyr's skills: the game tints one grey picture with the class colour (the Berserker's
+        /// gold here), the Martyr gets his own blood red; RedrawSkills puts the Berserker's colour back by itself
+        private static readonly Color SlotColor = new Color32(0xB0, 0x18, 0x18, 0xFF);
+
+        public static void ColorSlots(ChoseCharsManager m)
+        {
+            if (m == null || m.skillsUI == null || !Flag.Active || m.classIndex != Flag.BaseClass) return;
+            foreach (var s in m.skillsUI)
+            {
+                var img = s != null ? s.GetComponent<Image>() : null;
+                if (img != null) img.color = SlotColor;
+            }
+        }
+
         public static void AddCard(ChoseCharsManager m)
         {
             if (m == null || m.characterButtons == null || m.characterButtons.Length <= Flag.BaseClass) return;
@@ -157,7 +171,8 @@ namespace FlagellantMod
         {
             if (owner == null || Card == null) return;
             Title();
-            bool built = Built() && owner.characterButtons[Flag.BaseClass].gameObject.activeSelf;
+            bool online = false; try { online = Controller.IsConnected; } catch { }
+            bool built = !online && Built() && owner.characterButtons[Flag.BaseClass].gameObject.activeSelf;   // 2.7.3: never online
             if (Card.gameObject.activeSelf != built) Card.gameObject.SetActive(built);
             if (!built && Flag.Active) Flag.Set(false);
             var myBtn = Card.GetComponent<Button>();
@@ -203,7 +218,7 @@ namespace FlagellantMod
     [HarmonyPatch(typeof(ChoseCharsManager), nameof(ChoseCharsManager.RedrawSkills))]
     internal static class DiamondsPatch
     {
-        static void Postfix(ChoseCharsManager __instance) { try { SelectScreen.ColorDiamonds(__instance); SelectScreen.UpdatePoints(__instance); } catch { } }
+        static void Postfix(ChoseCharsManager __instance) { try { SelectScreen.ColorDiamonds(__instance); SelectScreen.ColorSlots(__instance); SelectScreen.UpdatePoints(__instance); } catch { } }
     }
 
     [HarmonyPatch(typeof(ChoseCharsManager), nameof(ChoseCharsManager.SelectClass))]

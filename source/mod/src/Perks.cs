@@ -8,8 +8,8 @@ using UnityEngine;
 namespace FlagellantMod
 {
     /// The Cultist's own class perks, offered instead of the Berserker's ones (MRX's design):
-    ///  Sinful Vessel - for every missing armour piece (helmet, body armour): more max HP; from lvl 3 less damage taken;
-    ///                  at lvl 5 +1.5 HP/s regeneration.
+    ///  Sinful Vessel - for every missing or light armour piece (helmet, body armour): more max HP; from lvl 3 less damage
+    ///                  taken; at lvl 5 +2 HP/s regeneration while both pieces are missing or light.
     ///  Blood Feast   - standing in a blood puddle (his own or an enemy's): enemies' bleeding bar fills faster;
     ///                  from lvl 3 faster attacks; at lvl 5 it works in poison and plasma puddles too.
     /// They are real perks of the game's perk database (appended at its end, so the game's own perk ids stay the same):
@@ -30,7 +30,7 @@ namespace FlagellantMod
         // perk level 1..5 (index 0..4); levels 4 and 5 need the fortress's perk building, like every perk
         public static readonly int[] VesselHp = { 8, 12, 15, 18, 20 };
         public static readonly int[] VesselDef = { 0, 0, 10, 15, 20 };
-        public const float VesselRegen = 1.5f;              // per missing piece, level 5
+        public const int VesselRegen = 2;                  // HP/s, level 5, only when both pieces are missing or light
         public static readonly int[] FeastBleed = { 10, 20, 30, 40, 50 };
         public static readonly int[] FeastSpeed = { 0, 0, 15, 20, 25 };
 
@@ -54,7 +54,7 @@ namespace FlagellantMod
                 new[] { Eff(E_VesselHp, 12, "FLG/Perk/vesselHp") },
                 new[] { Eff(E_VesselHp, 15, "FLG/Perk/vesselHp"), Eff(E_VesselDef, 10, "FLG/Perk/vesselDef") },
                 new[] { Eff(E_VesselHp, 18, "FLG/Perk/vesselHp"), Eff(E_VesselDef, 15, "FLG/Perk/vesselDef") },
-                new[] { Eff(E_VesselHp, 20, "FLG/Perk/vesselHp"), Eff(E_VesselDef, 20, "FLG/Perk/vesselDef"), Eff(E_VesselRegen, 15, "FLG/Perk/vesselRegen") },
+                new[] { Eff(E_VesselHp, 20, "FLG/Perk/vesselHp"), Eff(E_VesselDef, 20, "FLG/Perk/vesselDef"), Eff(E_VesselRegen, VesselRegen, "FLG/Perk/vesselRegen") },
             });
             feast = Make(Feast, "perk_feast", new[]
             {
@@ -129,29 +129,30 @@ namespace FlagellantMod
 
         static int At(int[] t, int lvl) => t[Mathf.Clamp(lvl, 0, t.Length - 1)];
 
-        /// helmet and body armour: a slot counts as missing when nothing (or nothing visible) is worn there
-        public static int MissingArmour(Character ch)
+        /// how many of the two armour slots (helmet, body armour) are free of real armour: nothing (or nothing visible) is
+        /// worn there, or the piece is of the light type (its main type; medium, heavy, magic and elemental do not count)
+        public static int LightSlots(Character ch)
         {
             int n = 0;
-            if (ch.Head == null || ch.Head.EquipSprite == null) n++;
-            if (ch.Body == null || ch.Body.EquipSprite == null) n++;
+            if (ch.Head == null || ch.Head.EquipSprite == null || ch.Head.ArmorType_main == c.ArmorTypes.Light) n++;
+            if (ch.Body == null || ch.Body.EquipSprite == null || ch.Body.ArmorType_main == c.ArmorTypes.Light) n++;
             return n;
         }
 
         public static float VesselHpMult(Character ch)
         {
             int l = Lvl(ch, Vessel);
-            return l < 0 ? 1f : 1f + At(VesselHp, l) * 0.01f * MissingArmour(ch);
+            return l < 0 ? 1f : 1f + At(VesselHp, l) * 0.01f * LightSlots(ch);
         }
 
         public static float VesselTakenMult(Character ch)
         {
             int l = Lvl(ch, Vessel);
             if (l < 2) return 1f;
-            return Mathf.Max(0.2f, 1f - At(VesselDef, l) * 0.01f * MissingArmour(ch));
+            return Mathf.Max(0.2f, 1f - At(VesselDef, l) * 0.01f * LightSlots(ch));
         }
 
-        public static float VesselRegenBonus(Character ch) => Lvl(ch, Vessel) >= 4 ? VesselRegen * MissingArmour(ch) : 0f;
+        public static float VesselRegenBonus(Character ch) => Lvl(ch, Vessel) >= 4 && LightSlots(ch) == 2 ? VesselRegen : 0f;
 
         // ------------------------------------------------------------------ puddles
         static float nextCheck; static Character checkedFor; static bool inBlood, inOther;
