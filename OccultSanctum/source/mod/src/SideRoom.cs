@@ -36,11 +36,26 @@ namespace OccultSanctum
         static float R(float a, float b) => a + (float)rnd.NextDouble() * (b - a);
 
         static int doorU; static Layout Lay;
+        /// (0.44.0, the user's picture: a candle stand and a rack stood right in a doorway) a room may have more than one
+        /// way in, and a wide one: the floor before every one of them stays clear, two tiles deep and a tile to each side
+        static readonly HashSet<Vector2Int> ways = new HashSet<Vector2Int>();
+        static void FindWays()
+        {
+            ways.Clear();
+            for (int u = -1; u <= lat; u++) for (int v = -1; v <= dep; v++)
+            {
+                bool su = u < 0 || u >= lat, sv = v < 0 || v >= dep;
+                if (su == sv) continue;                                                // only the tiles just outside its four walls
+                var t = Tl(u, v); if (!Lay.Floor(t.x, t.y) && !(Secret.Has && Secret.WallTile == t)) continue;   // (the breakable wall of a secret room too)
+                var inn = su ? new Vector2Int(u < 0 ? 1 : -1, 0) : new Vector2Int(0, v < 0 ? 1 : -1); var side = new Vector2Int(inn.y, inn.x);
+                for (int k = 1; k <= 2; k++) for (int j = -1; j <= 1; j++) ways.Add(new Vector2Int(u, v) + inn * k + side * j);
+            }
+        }
         static bool Take(int u, int v)
         {
             if (u < 0 || v < 0 || u >= lat || v >= dep) return false;
             if (clear.Contains(new Vector2Int(u, v)) && !onCarpet) return false;       // the carpet and the walks stay clear
-            if (v <= 1 && Mathf.Abs(u - doorU) <= 1) return false;                 // the way in stays clear
+            if (v <= 1 && Mathf.Abs(u - doorU) <= 1 || ways.Contains(new Vector2Int(u, v))) return false;   // every way in stays clear
             var t = Tl(u, v); if (!Lay.Floor(t.x, t.y)) return false;               // (a pillar stands there)
             var p = new Vector2Int(u, v);
             if (used.Contains(p) || !Open(p)) return false;                         // nothing may shut off a part of the room
@@ -49,7 +64,7 @@ namespace OccultSanctum
         static bool TakeAll(params (int u, int v)[] ts)
         {
             if (!onCarpet && ts.Any(t => clear.Contains(new Vector2Int(t.u, t.v)))) return false;
-            if (ts.Any(t => t.u < 0 || t.v < 0 || t.u >= lat || t.v >= dep || used.Contains(new Vector2Int(t.u, t.v)) || !Lay.Floor(Tl(t.u, t.v).x, Tl(t.u, t.v).y) || (t.v <= 1 && Mathf.Abs(t.u - doorU) <= 1))) return false;
+            if (ts.Any(t => t.u < 0 || t.v < 0 || t.u >= lat || t.v >= dep || used.Contains(new Vector2Int(t.u, t.v)) || !Lay.Floor(Tl(t.u, t.v).x, Tl(t.u, t.v).y) || (t.v <= 1 && Mathf.Abs(t.u - doorU) <= 1) || ways.Contains(new Vector2Int(t.u, t.v)))) return false;
             if (!Open(ts.Select(t => new Vector2Int(t.u, t.v)).ToArray())) return false;
             foreach (var t in ts) used.Add(new Vector2Int(t.u, t.v));
             return true;
@@ -101,13 +116,26 @@ namespace OccultSanctum
             lat = door == 's' || door == 'n' ? r.width : r.height; dep = door == 's' || door == 'n' ? r.height : r.width;
             doorU = 0;
             for (int u = 0; u < lat; u++) { var t = Tl(u, 0); if ((door == 's' || door == 'n') ? t.x == doorAt : t.y == doorAt) { doorU = u; break; } }
+            {   // a way in several tiles wide: its middle
+                int last = doorU; while (last + 1 < lat) { var t = Tl(last + 1, -1); if (!L.Floor(t.x, t.y)) break; last++; }
+                doorU = (doorU + last) / 2;
+            }
+            FindWays();
             int far = dep - 1, mid = lat / 2;
-            SanctumPlugin.Log.LogInfo($"Sanctum: side room {r} ({role}), door {door}");
+            int variant = role == "training" ? 0 : PickVariant(role);                     // (a training room has its own six kinds)
+            SanctumPlugin.Log.LogInfo($"Sanctum: side room {r} ({role}, variant {variant + 1}), door {door}");
             // (the user, 2026-11-22: the rooms looked strange - a rug lay under the furniture, two rugs on top of each
             // other, jugs and sacks and rubble strewn about the middle, crates askew, half-empty rooms topped up with
             // odd things) these rooms are laid out anew in SideRoomPlans.cs: one thing that matters at the far wall, a
             // carpet or a clear walk from the door to it, the two halves of the room alike
             clear.Clear();
+            dressing = rnd.Next(4);
+            if (variant > 0)
+            {
+                bool done; Breakables.ByTiles = true;                                      // (a long thing lies on the very tiles the plan gives it)
+                try { done = Variant(role, far, mid, variant); } finally { Breakables.ByTiles = false; }
+                if (done) { Fill(role, far); return; }
+            }
             if (Planned(role, far, mid)) { Fill(role, far); return; }
             switch (role)
             {
@@ -142,10 +170,11 @@ namespace OccultSanctum
                 case "barracks":
                 {
                     int sat = 0;
-                    for (int v = 2; v < dep; v += 2) foreach (int u in new[] { 0, lat - 2 }) if (TakeAll((u, v), (u + 1, v)))
+                    // (0.44.0) along the walls: set across, they were turned along them and pushed one another askew
+                    for (int v = 1; v + 1 < far; v += 3) foreach (int u in new[] { Mathf.Max(Inset(v), Inset(v + 1)), lat - 1 - Mathf.Max(Inset(v), Inset(v + 1)) }) if (TakeAll((u, v), (u, v + 1)))
                     {
-                        var b = (T(u, v) + T(u + 1, v)) / 2f;
-                        Breakables.Bench(b, rnd.Next(2) == 0 ? 0f : 180f);
+                        var b = (T(u, v) + T(u, v + 1)) / 2f;
+                        Breakables.Bench(b, SideRot(u < lat / 2 ? -1 : 1));
                         if (sat < 2 && rnd.Next(2) == 0) { sat++; Activity.Give(rnd.Next(2) == 0 ? Spearman.Spawn(b) : Crossbowman.Spawn(b), Activity.Kind.Sit, T(mid, dep / 2f)); }
                     }
                     if (lat >= 5 && TakeAll((mid, far), (mid - 1, far))) Breakables.Table(rnd.Next(2), (T(mid, far) + T(mid - 1, far)) / 2f, FaceDoor);
@@ -173,11 +202,11 @@ namespace OccultSanctum
                 {
                     string[] kinds = { "skel", "rot", "zomb" };
                     Container empty = null; Vector2 emptyFront = default;
-                    foreach (int u in new[] { 0, lat - 2 }) if (lat >= 5 && TakeAll((u, far), (u + 1, far), (u, far - 1), (u + 1, far - 1)))
+                    foreach (bool right in new[] { false, true }) if (lat >= 5 && CageSpot(right, far, out int u, out int fv))
                     {
                         bool leave = empty == null && u > 0;                                   // the second cage stands open for the led skeleton
-                        var c = Breakables.Cage(leave ? null : kinds[rnd.Next(3)], (T(u, far) + T(u + 1, far - 1)) / 2f);
-                        if (leave) { empty = c; emptyFront = (T(u, far - 2) + T(u + 1, far - 2)) / 2f; }
+                        var c = Breakables.Cage(leave ? null : kinds[rnd.Next(3)], (T(u, fv) + T(u + 1, fv - 1)) / 2f);
+                        if (leave) { empty = c; emptyFront = (T(u, fv - 2) + T(u + 1, fv - 2)) / 2f; }
                     }
                     Blood(mid, far / 2); Blood(rnd.Next(lat), 1);
                     var cells = CagesIn();
@@ -242,11 +271,11 @@ namespace OccultSanctum
                 {
                     string[] kinds = { "rot", "zomb", "skel" };
                     Container empty = null; Vector2 emptyFront = default;
-                    foreach (int u in new[] { 0, lat - 2 }) if (TakeAll((u, far), (u + 1, far), (u, far - 1), (u + 1, far - 1)))
+                    foreach (bool right in new[] { false, true }) if (lat >= 5 && CageSpot(right, far, out int u, out int fv))
                     {
                         bool leave = empty == null && u > 0;
-                        var c = Breakables.Cage(leave ? null : kinds[rnd.Next(3)], (T(u, far) + T(u + 1, far - 1)) / 2f);
-                        if (leave) { empty = c; emptyFront = (T(u, far - 2) + T(u + 1, far - 2)) / 2f; }
+                        var c = Breakables.Cage(leave ? null : kinds[rnd.Next(3)], (T(u, fv) + T(u + 1, fv - 1)) / 2f);
+                        if (leave) { empty = c; emptyFront = (T(u, fv - 2) + T(u + 1, fv - 2)) / 2f; }
                     }
                     Vector2 desk = default; bool hasDesk = false;
                     for (int v = 2; v < far - 1; v += 3)
@@ -267,7 +296,7 @@ namespace OccultSanctum
                 case "execution":                                                      // the block: prisoners led out of the cages and put to death
                 {
                     string[] kinds = { "skel", "skel", "zomb", "rot" };
-                    foreach (int u in new[] { 0, lat - 2 }) if (lat >= 5 && TakeAll((u, far), (u + 1, far), (u, far - 1), (u + 1, far - 1))) Breakables.Cage(kinds[rnd.Next(kinds.Length)], (T(u, far) + T(u + 1, far - 1)) / 2f);
+                    foreach (bool right in new[] { false, true }) if (lat >= 5 && CageSpot(right, far, out int u, out int fv)) Breakables.Cage(kinds[rnd.Next(kinds.Length)], (T(u, fv) + T(u + 1, fv - 1)) / 2f);
                     int bv = Mathf.Max(2, dep / 2);
                     Vector2 block = T(mid, bv);
                     if (TakeAll((mid - 1, bv), (mid, bv), (mid + 1, bv))) Breakables.Sacrifice(block);
@@ -288,7 +317,7 @@ namespace OccultSanctum
                     string[] kinds = { "skel", "rot", "zomb" };
                     int left = 0;
                     for (int v = 2; v + 1 < dep; v += 3)
-                        foreach (int u in new[] { 0, lat - 2 })
+                        foreach (int u in new[] { Mathf.Max(Inset(v), Inset(v + 1)), lat - 2 - Mathf.Max(Inset(v), Inset(v + 1)) })
                             if (TakeAll((u, v), (u + 1, v), (u, v + 1), (u + 1, v + 1)))
                             {
                                 bool emptyOne = left == 0 || (left < 2 && rnd.Next(4) == 0);   // at least one stands open: room to move them about
@@ -566,7 +595,7 @@ namespace OccultSanctum
             bool quiet = new[] { "library", "study", "shrine", "tomb", "sanctuary", "council", "gallery", "scriptorium", "summoning", "ossuary" }.Contains(role);
             string thing = stuff[rnd.Next(stuff.Length)];
             for (int v = 2; v < far && used.Count < want; v += 2)
-                if (Pair2(0, v, p => { if (quiet) Breakables.Candelabra(p); else Prop(thing, p); })) added += 2;
+                if (Pair2(Inset(v), v, p => { if (quiet) Breakables.Candelabra(p); else Prop(thing, p); })) added += 2;
             if (added > 0) { SanctumPlugin.Log.LogInfo("Sanctum: side room " + role + " was half empty - " + added + " things added along the walls"); }
         }
 

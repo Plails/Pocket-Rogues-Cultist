@@ -147,7 +147,7 @@ namespace OccultSanctum
                 }
                 var cr = sr.GetComponentInParent<Creature>();
                 if (cr != null) { sr.enabled = false; sr.sprite = null; }     // on a creature: just its picture
-                else Destroy(sr.gameObject);
+                else Away(sr);
             }
             // one spearman leaves one corpse: a second one at the same spot goes
             for (int i = 0; i < corpses.Count; i++)
@@ -155,9 +155,13 @@ namespace OccultSanctum
                     if (corpses[i] != null && corpses[j] != null && ((Vector2)corpses[i].transform.position - (Vector2)corpses[j].transform.position).sqrMagnitude < 0.36f)
                     {
                         if (logged++ < 8) SanctumPlugin.Log.LogInfo("Sanctum: a doubled spearman corpse taken away");
-                        Destroy(corpses[j].gameObject); corpses[j] = null;
+                        Away(corpses[j]); corpses[j] = null;
                     }
         }
+
+        /// (0.45.0) out of sight at once, gone a little later: the game is still moving a fresh corpse, and one destroyed
+        /// under its hands upset all its moving pictures
+        static void Away(SpriteRenderer sr) { sr.enabled = false; sr.sprite = null; Destroy(sr.gameObject, 3f); }
     }
 
     /// whatever missile his attacks would let fly (the orc pikeman's thrown pikes) is gone at once: he has one spear

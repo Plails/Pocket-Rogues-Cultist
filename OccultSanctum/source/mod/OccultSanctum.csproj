@@ -6,6 +6,8 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <GameDir>C:\Program Files (x86)\Steam\steamapps\common\Pocket Rogues</GameDir>
     <Managed>$(GameDir)\Pocket Rogues_Data\Managed</Managed>
+    <DefineConstants Condition="'$(PublicBuild)'=='true'">$(DefineConstants);PUBLIC_BUILD</DefineConstants>
+    <DefineConstants Condition="'$(NoMusic)'=='true'">$(DefineConstants);NO_MUSIC</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="src\*.cs" />  </ItemGroup>

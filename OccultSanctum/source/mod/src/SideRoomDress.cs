@@ -65,27 +65,38 @@ namespace OccultSanctum
 
         /// a pair of racks along both side walls (two tiles each)
         static bool RackPair(int v, bool xbow)
-            => Sym((p, s) => { if (xbow) Breakables.RackX(p, SideRot(s)); else Breakables.Rack(p, SideRot(s)); }, (0, v), (0, v + 1));
+            => Sym((p, s) => { if (xbow) Breakables.RackX(p, SideRot(s)); else Breakables.Rack(p, SideRot(s)); }, (Inset(v), v), (Inset(v), v + 1));
+
+        static int dressing;
 
         static void Dress(string role, int far)
         {
             var look = LookOf(role);
             int k = rnd.Next(4), placed = 0;
-            // the side walls, from the door to the far wall, alike on both sides
+            // (0.44.0, the user: the rooms are always filled the same) the walls are dressed in one of four ways: lined all
+            // along in a rhythm of several things; one kind of thing at every other tile; heaps in the corners, the walls
+            // bare between them; the far half of the room full, the near half bare
+            int one = rnd.Next(4);
             for (int v = 1; v < far; v++)
             {
-                if (look == Look.Military && v + 1 < far && v % 3 == 1 && RackPair(v, rnd.Next(2) == 0)) { v++; placed += 4; continue; }
-                if (Sym((p, s) => Piece(look, k, p, s), (0, v))) { placed += 2; k++; }
+                if (dressing == 1 && v % 2 == 0) continue;
+                if (dressing == 2 && v > 2 && v < far - 1) continue;
+                if (dressing == 3 && v < dep / 2) continue;
+                if (dressing != 2 && look == Look.Military && v + 1 < far && v % 3 == 1 && RackPair(v, rnd.Next(2) == 0)) { v++; placed += 4; continue; }
+                if (Sym((p, s) => Piece(look, dressing == 1 ? one : k, p, s), (Inset(v), v))) { placed += 2; k++; }
             }
             // the far wall, out to the corners
-            for (int u = 0; u < AxL; u++)
-                if (Sym((p, s) => Piece(look, k, p, 0), (u, far))) { placed += 2; k++; }
+            for (int u = Inset(far); u < AxL; u++)
+            {
+                if (dressing == 1 && (u - Inset(far)) % 2 == 1 || dressing == 2 && u > Inset(far) + 1) continue;
+                if (Sym((p, s) => Piece(look, dressing == 1 ? one : k, p, 0), (u, far))) { placed += 2; k++; }
+            }
             // a second row inside the first in a big store or a big ritual room
-            if ((look == Look.Store || look == Look.Ritual) && lat >= 9 && dep >= 7)
+            if (dressing == 0 && (look == Look.Store || look == Look.Ritual) && lat >= 9 && dep >= 7)
                 for (int v = 2; v < far - 1; v += 2)
                     if (Sym((p, s) => { if (look == Look.Store) Goods(new[] { "Box", "Barrel", "Box3" }[v % 3], p); else Breakables.Candles(p); }, (2, v))) placed += 2;
             // candle stands by the door
-            Sym((p, s) => Breakables.Candelabra(p), (0, 0));
+            if (dressing != 3) Sym((p, s) => Breakables.Candelabra(p), (Inset(0), 0));
             // the middle of a ritual room, if free: a sigil in a ring of candles
             if (look == Look.Ritual && lat >= 7 && dep >= 7)
             {
@@ -98,7 +109,7 @@ namespace OccultSanctum
             if (look == Look.Prison || role == "ossuary" || role == "tomb")
                 for (int v = 1; v < far; v += 2) { Floor("occ_bones_" + rnd.Next(3), 1.2f, v + 0.3f); Floor("occ_bones_" + rnd.Next(3), lat - 2.2f, v + 0.3f); }
             if (look == Look.Store || look == Look.Military) Webs(2);
-            SanctumPlugin.Log.LogInfo("Sanctum: room " + role + " dressed (" + placed + " things along its walls)");
+            SanctumPlugin.Log.LogInfo("Sanctum: room " + role + " dressed, way " + (dressing + 1) + " (" + placed + " things along its walls)");
         }
     }
 }

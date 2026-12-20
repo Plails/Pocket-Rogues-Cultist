@@ -28,9 +28,18 @@ namespace OccultSanctum
         {
             if (s.name == Scene && Going)
             {
-                // the pantry's own manager would bring goblins and a bonus chest: not in the sanctum
+                // (0.44.0, the user: a chest for clearing the place, as in the rat lair and the tomb) the pantry's own
+                // manager of the "chest by floor" stays on: when the last enemy falls the game sets the chest down by the
+                // hero. Whatever else the pantry's managers do (rats, a search for the stairs) is off
                 foreach (var root in s.GetRootGameObjects())
-                    if (root.name == "LOCATION_MANAGER") { root.SetActive(false); SanctumPlugin.Log.LogInfo("Sanctum: the pantry's location manager is off"); }
+                    if (root.name == "LOCATION_MANAGER")
+                        foreach (var lm in root.GetComponents<LocationManager>())
+                        {
+                            lm.autoFindGates = false;
+                            bool chest = lm is LocationManager_BonusChest;
+                            if (!chest) lm.enabled = false;
+                            else SanctumPlugin.Log.LogInfo("Sanctum: the chest for clearing it: " + (lm.secretChest != null ? lm.secretChest.name : "none"));
+                        }
                 return;
             }
             // any other scene: we are not (or no longer) on the way to the sanctum
@@ -52,6 +61,7 @@ namespace OccultSanctum
         public static void BuildMap(Generation gen)
         {
             var rnd = new System.Random();
+            Layout.CavePercent = Mathf.Clamp(SanctumPlugin.CfgCaveChance.Value, 0, 100);
             L = Layout.Pick(rnd);
             Secret.Plan(L, rnd);
             int sx = L.W + 2 * Margin, sy = L.H + 2 * Margin;

@@ -25,6 +25,12 @@ namespace OccultSanctum
         public Transform Leader;             // Follow: the one he walks his round with
         public int Slot = 1;                 // Follow: his place behind the leader
         public bool StartStanding;           // Sit: on his feet at first, sits down later
+        /// (0.44.0, the user) a cultist keeps to his own room (in tiles of the layout): he walks about in it, not out of it
+        public RectInt? Home;
+        /// (0.44.0, the user) in the ritual rooms the faithful stand and pray; everywhere else a cultist walks about
+        public bool Standing;
+        /// the room being furnished now: whoever gets his business gets this room too
+        public static RectInt? HomeNow; public static bool StandingNow;
         public readonly List<Activity> Mates = new List<Activity>();   // Patrol: those walking with him
         public float Heading;                // the way he walks (his mates keep their places by it)
 
@@ -39,7 +45,7 @@ namespace OccultSanctum
         {
             if (m == null) return null;
             var a = m.gameObject.AddComponent<Activity>();
-            a.What = k; a.Look = look; a.Route = route;
+            a.What = k; a.Look = look; a.Route = route; a.Home = HomeNow; a.Standing = StandingNow;
             return a;
         }
 
@@ -68,7 +74,7 @@ namespace OccultSanctum
             // (0.39.0, the user: cultists must not stand at tables and lecterns - they roam about like the game's own
             // mobs, the witch, and now and then stop to look at a cage, a statue, a table, then walk on)
             bool cult = GetComponent<CultistTag>() != null;
-            if (cult && (What == Kind.Read || What == Kind.Pray || What == Kind.Study || What == Kind.Inspect || What == Kind.Guard
+            if (cult && !(Standing && What == Kind.Pray) && (What == Kind.Read || What == Kind.Pray || What == Kind.Study || What == Kind.Inspect || What == Kind.Guard
                          || What == Kind.Sit || What == Kind.Work || What == Kind.Wander || What == Kind.Sleep))
             { What = Kind.Roam; Route = null; step = 0; waitTill = Time.time + UnityEngine.Random.Range(0f, 3f); }
             if ((What == Kind.Study || What == Kind.Inspect) && (Route == null || Route.Length == 0)) { What = Kind.Wander; Look = transform.position; }
@@ -375,13 +381,21 @@ namespace OccultSanctum
             for (int i = 0; i < 12; i++)
             {
                 Vector2 p = me + UnityEngine.Random.insideUnitCircle.normalized * UnityEngine.Random.Range(2.5f, 6.5f);
-                if ((p - home).sqrMagnitude > 11f * 11f) p = home + (p - home).normalized * UnityEngine.Random.Range(2f, 9f);
+                if (Home.HasValue)
+                {
+                    var h = Home.Value;
+                    p = Room.W(UnityEngine.Random.Range(h.xMin, h.xMax - 1f), UnityEngine.Random.Range(h.yMin, h.yMax - 1f));
+                    if ((p - me).sqrMagnitude < 1.5f) continue;
+                }
+                else if ((p - home).sqrMagnitude > 11f * 11f) p = home + (p - home).normalized * UnityEngine.Random.Range(2f, 9f);
                 if (!Room.In(p)) continue;
                 if (Physics2D.OverlapCircleAll(p, 0.35f).Any(c => c != null && !c.isTrigger && (c.GetComponentInParent<Container>() != null || ((1 << c.gameObject.layer) & ObstacleMask) != 0) && c.GetComponentInParent<Mob>() == null)) continue;
                 return p;
             }
             return null;
         }
+
+        bool InHome(Vector2 p) => !Home.HasValue || Home.Value.Contains(new Vector2Int(Mathf.RoundToInt(p.x - Room.O.x), Mathf.RoundToInt(p.y - Room.O.y)));
 
         /// walks about; sometimes goes up to a thing (a cage, a statue, a table, the altar) and looks at it a while,
         /// sometimes stops a moment where he is, then walks on
@@ -393,7 +407,7 @@ namespace OccultSanctum
                 roamSight = false;
                 if (UnityEngine.Random.value < 0.4f)
                 {
-                    var s = Sights(transform.position, 8f).Where(p => (p - home).sqrMagnitude < 13f * 13f).ToArray();
+                    var s = Sights(transform.position, 8f).Where(p => (p - home).sqrMagnitude < 13f * 13f && InHome(p)).ToArray();
                     if (s.Length > 0) { roamLook = s[0]; roamTo = SpotBy(roamLook, 1.1f, 1.5f, 0.8f); roamSight = true; }
                 }
                 if (!roamSight)
@@ -695,7 +709,7 @@ namespace OccultSanctum
         void Tick()
         {
             if (ai == null || mob == null || !mob.alive) { Stop(); return; }
-            if (Patches.Target(ai) != null || mob.HP_cur < hp0 - 0.01f || Ritual.Running && GetComponent<CultistTag>() != null) { Stop(); return; }   // he has seen the hero / was hit / the ritual calls
+            if (Patches.Target(ai) != null || mob.HP_cur < hp0 - 0.01f || Ritual.Called.Contains(mob)) { Stop(); return; }   // he has seen the hero / was hit / the ritual calls
             if (What == Kind.Sleep) { SleepTick(); return; }                                // asleep: he hears no sermon
             if (Listen()) return;                                                           // the elder preaches: he listens
             if (returning) { if (Walk(home, 1.2f)) { returning = false; } return; }

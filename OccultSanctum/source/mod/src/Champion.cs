@@ -122,6 +122,7 @@ namespace OccultSanctum
             if (ch == null) return;
             var rooms = SideRoom.Rooms.Select(x => Room.W(x.r.xMin + x.r.width / 2f - .5f, x.r.yMin + x.r.height / 2f - .5f)).ToList();
             var pts = new List<Vector2>(rooms) { heart, heart + new Vector2(3f, 2f), heart + new Vector2(-3f, -2f) };
+            foreach (var c in Room.L.CaveSpots(4)) pts.Add(Room.W(c.x, c.y));
             var route = new List<Vector2>(); Vector2 cur = at;
             while (pts.Count > 0) { var nx = pts.OrderBy(p => (p - cur).sqrMagnitude).First(); route.Add(nx); pts.Remove(nx); cur = nx; }
             var lead = Activity.Give(ch, Activity.Kind.Patrol, heart, route.ToArray());

@@ -22,9 +22,13 @@ namespace OccultSanctum
         static string FileOf(string name)
         {
             var mine = Path.Combine(SanctumPlugin.Dir, "Anims", name + ".json");
+#if PUBLIC_BUILD
+            return File.Exists(mine) ? mine : null;   // the public build reads only its own folder, nothing outside the game
+#else
             var desk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Анимации Pocket Rogues", name + ".json");
             if (File.Exists(mine) && File.Exists(desk)) return File.GetLastWriteTimeUtc(desk) > File.GetLastWriteTimeUtc(mine) ? desk : mine;
             return File.Exists(mine) ? mine : File.Exists(desk) ? desk : null;
+#endif
         }
 
         public static UserAnim Get(string name)

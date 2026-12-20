@@ -12,6 +12,8 @@ namespace OccultSanctum
     {
         static GameObject prefab;
         static bool looked;
+        /// every plain cultist of this sanctum (the ritual counts them)
+        public static readonly System.Collections.Generic.List<Mob> All = new System.Collections.Generic.List<Mob>();
 
         static GameObject Prefab()
         {
@@ -46,6 +48,7 @@ namespace OccultSanctum
             go.AddComponent<CastAnim>();                                              // (0.39.2, the user) his own animation on the sphere shot
             var ai = go.GetComponent<AIController>();
             if (ai != null) try { GameManager.Instance.AddMob(ai); } catch { }
+            All.Add(mob);
             return mob;
         }
 

@@ -9,7 +9,7 @@ namespace OccultSanctum
     /// shapes, a hall with blocks of wall standing in it. Tile coordinates, (0, 0) at the lower left, y up. The way
     /// back is always in the south wall at GateX; the carpet runs north from it to the altar. Any shape may come
     /// mirrored left to right.
-    public class Layout
+    public partial class Layout
     {
         public string Name;
         public int W, H;
@@ -22,12 +22,23 @@ namespace OccultSanctum
         public Vector2? Circle;         // where a ritual circle fits (7 x 7 free), if anywhere
         public List<RectInt> Side = new List<RectInt>();    // the small side rooms (the complex), furnished each by its own use
         bool[,] fl;
+        /// (0.43.0, the caves) the floor carved by the cave maker - the rects and holes go on top of it; null in the old shapes
+        public bool[,] Raw;
+        /// the cave's own tiles - not the great hall, the way in or the side rooms: these get the cave's dressing, not the hall's
+        public bool[,] CaveMask;
+        public RectInt HallRect;
+        public int Top = -1;            // the row of the altar, when the cave lies between it and the gate; -1 = straight up from the gate
+        /// the middle of the great hall (in tiles)
+        public Vector2 Heart => HallRect.width > 0 ? new Vector2(HallRect.xMin + (HallRect.width - 1) / 2f, HallRect.yMin + (HallRect.height - 1) / 2f) : new Vector2(GateX, (ShiftY + TopAt(GateX)) / 2f);
+        public bool IsCave(int x, int y) => CaveMask != null && x >= 0 && y >= 0 && x < W && y < H && CaveMask[x, y];
+        /// how often (in %) the sanctum is cut in caves; set from the config
+        public static int CavePercent = 80;
 
         public bool Floor(int x, int y) => x >= 0 && y >= 0 && x < W && y < H && fl[x, y];
 
         Layout Done()
         {
-            fl = new bool[W, H];
+            fl = Raw != null ? (bool[,])Raw.Clone() : new bool[W, H];
             for (int ri = 0; ri < Rects.Count; ri++)
             {
                 var r = Rects[ri];
@@ -67,6 +78,13 @@ namespace OccultSanctum
             foreach (var r in Holes) m.Holes.Add(new RectInt(r.xMin, r.yMin + shift, r.width, r.height));
             foreach (var r in Side) m.Side.Add(new RectInt(r.xMin, r.yMin + shift, r.width, r.height));
             if (Circle.HasValue) m.Circle = new Vector2(Circle.Value.x, Circle.Value.y + shift);
+            m.HallRect = new RectInt(HallRect.xMin, HallRect.yMin + shift, HallRect.width, HallRect.height);
+            if (Top >= 0) m.Top = Top + shift;
+            if (Raw != null)
+            {
+                m.Raw = new bool[W, H + shift]; m.CaveMask = new bool[W, H + shift];
+                for (int x = 0; x < W; x++) for (int y = 0; y < H; y++) { m.Raw[x, y + shift] = Raw[x, y]; m.CaveMask[x, y + shift] = CaveMask != null && CaveMask[x, y]; }
+            }
             var hall = new RectInt(GateX - 1, roomH, 3, corr + 1);                 // the corridor, reaching into the hall
             m.Rects.Add(hall);
             if (room) { var ante = new RectInt(GateX - 2, 0, 5, roomH); m.Rects.Add(ante); m.Entry = ante; }
@@ -86,7 +104,7 @@ namespace OccultSanctum
         }
 
         /// the highest floor tile of the gate's column reachable straight up from the gate (the altar stands there)
-        public int TopAt(int x) { int y = 0; while (Floor(x, y + 1)) y++; return y; }
+        public int TopAt(int x) { if (Top >= 0 && x == GateX) return Top; int y = 0; while (Floor(x, y + 1)) y++; return y; }
 
         static RectInt R(int x, int y, int w, int h) => new RectInt(x, y, w, h);
 
@@ -147,12 +165,17 @@ namespace OccultSanctum
         public static Layout Pick(System.Random rnd)
         {
             Rn = rnd;
-            for (int tries = 0; tries < 20; tries++)
+            bool caves = rnd.Next(100) < CavePercent;                                  // (chosen once: a spoilt plan is tried again, not dropped)
+            for (int tries = 0; tries < 30; tries++)
             {
-                // most visits: a complex of rooms and corridors; else one of the great halls
-                var l = (rnd.Next(100) < 90 ? Complex() : Plain[rnd.Next(Plain.Length)]()).Done();
-                if (!l.Floor(l.GateX, 0) || !l.Connected()) { Debug.LogWarning("Sanctum layout " + l.Name + " is not whole, another one"); continue; }
-                if (!l.Name.StartsWith("Комплекс") && rnd.Next(2) == 1) l = l.Mirror();
+                // (0.43.0) caves now and then: the hall and the side rooms cut in the rock, caves between them;
+                // else most visits a complex of rooms and corridors, else one of the great halls
+                bool cave = caves && tries < 25;
+                var l = (cave ? Cave() : rnd.Next(100) < 90 ? Complex() : Plain[rnd.Next(Plain.Length)]())?.Done();
+                if (l == null || !l.Floor(l.GateX, 0) || !l.Connected()) { Debug.LogWarning("Sanctum layout " + (l?.Name ?? "caves") + " is not whole, another one"); continue; }
+                if (!l.Name.StartsWith("Комплекс") && !l.Name.StartsWith("Пещеры") && rnd.Next(2) == 1) l = l.Mirror();
+                shapeSalt = rnd.Next(1000);
+                l.ShapeRooms(rnd);                                                         // (0.44.0) the rooms of many shapes
                 return l.WithEntrance(rnd);
             }
             return Hall("Большой зал", 15, 15).Done().WithEntrance(rnd);
@@ -170,7 +193,7 @@ namespace OccultSanctum
             var entry = R(gx - ew / 2, 0, ew, eh);
             var hall = R(gx - hw / 2, eh + sp, hw, hh);
             l.Rects.Add(entry); l.Rects.Add(R(gx - 1, eh, 3, sp)); l.Rects.Add(hall);
-            l.Entry = entry; l.Circle = new Vector2(gx, hall.yMin + hh / 2);
+            l.Entry = entry; l.HallRect = hall; l.Circle = new Vector2(gx, hall.yMin + hh / 2);
             var taken = new bool[W, H];
             void Take(RectInt r, int pad) { for (int x = r.xMin - pad; x < r.xMax + pad; x++) for (int y = r.yMin - pad; y < r.yMax + pad; y++) if (x >= 0 && y >= 0 && x < W && y < H) taken[x, y] = true; }
             bool Free(RectInt r) { if (r.xMin < 1 || r.yMin < 0 || r.xMax > W - 1 || r.yMax > H - 1) return false; for (int x = r.xMin; x < r.xMax; x++) for (int y = r.yMin; y < r.yMax; y++) if (taken[x, y]) return false; return true; }

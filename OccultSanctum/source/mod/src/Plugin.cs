@@ -10,13 +10,13 @@ using UnityEngine;
 
 namespace OccultSanctum
 {
-    [BepInPlugin("custom.pocketrogues.occultsanctum", "Occult Sanctum - a cultist sub-location of the Void Crypt", "0.42.0")]
+    [BepInPlugin("custom.pocketrogues.occultsanctum", "Occult Sanctum - a cultist sub-location of the Void Crypt", "0.45.0")]
     public class SanctumPlugin : BaseUnityPlugin
     {
         public static ManualLogSource Log;
         public static string Dir;
         public static ConfigEntry<bool> CfgEnabled;
-        public static ConfigEntry<int> CfgChance, CfgFloorFrom, CfgFloorTo, CfgSecretChance;
+        public static ConfigEntry<int> CfgChance, CfgFloorFrom, CfgFloorTo, CfgSecretChance, CfgCaveChance, CfgMobs;
         public static ConfigEntry<float> CfgGateMult;
 
         private void Awake()
@@ -28,7 +28,9 @@ namespace OccultSanctum
             CfgGateMult = Config.Bind("General", "GateChanceMultiplier", 2f, "With ChancePercent = -1: how many times more often than one game gate (во сколько раз чаще одного входа игры)");
             CfgFloorFrom = Config.Bind("General", "FloorFrom", 1, "From this floor of the Void Crypt / Catacombs (с какого этажа Крипты Пустоты / Катакомб)");
             CfgFloorTo = Config.Bind("General", "FloorTo", 999, "Up to this floor (по какой этаж)");
-            CfgSecretChance = Config.Bind("General", "SecretRoomChancePercent", 100, "Chance of a secret room behind a breakable wall, % - 100 for testing (шанс секретной комнаты за ломаемой стеной, % - 100 для теста)");
+            CfgSecretChance = Config.Bind("General", "SecretRoomChancePercent", 25, "Chance of a secret room behind a breakable wall, % (шанс секретной комнаты за ломаемой стеной, %)");
+            CfgCaveChance = Config.Bind("General", "CaveChancePercent", 80, "Chance that the sanctum is cut in caves: the hall and the side rooms hewn square, caves between them, made like the game's own caves, % (шанс, что святилище будет в пещерах: зал и комнаты ровные, между ними пещеры, как в игре, %)");
+            CfgMobs = Config.Bind("General", "EnemiesPercent", 100, "How many enemies: 100 = as many as in the game's tomb on this floor (сколько врагов: 100 = столько же, сколько в склепе игры на этом этаже)");
             new Harmony("custom.pocketrogues.occultsanctum").PatchAll();
             var go = new GameObject("SanctumDirector");
             DontDestroyOnLoad(go);
@@ -170,8 +172,8 @@ namespace OccultSanctum
                 case "Sanctum/Crossbowman": return ru ? "Арбалетчик культа" : "Cult crossbowman";
                 case "Bestiary/MobsDescriptions/dscr_OccultCrossbowman": return ru ? "Стрелок культа в глубоком сером капюшоне, с красным кушаком и большим арбалетом. Держится поодаль и бьёт болтами." : "The cult's marksman in a deep grey hood, with a red sash and a big crossbow. He keeps his distance and shoots bolts.";
                 case "Locations/Titles/731": return ru ? "Оккультное святилище" : "Occult Sanctum";
-                case "Bestiary/MobsDescriptions/dscr_OccultCultist": return ru ? "Служитель культа в чёрном плаще с красной каймой. Бросает проклятые сферы голыми руками. Когда их остаётся мало, они собираются у пентаграммы и вызывают крылатых чертей." : "A cult's servant in a black cloak hemmed with red. Throws cursed spheres with his bare hands. When few are left, they gather at the great circle and call up winged devils.";
-                case "Bestiary/MobsDescriptions/dscr_OccultDevil": return ru ? "Мелкий крылатый чёрт, вызванный ритуалом культистов из портала в пентаграмме. Быстр и бьёт когтями." : "A small winged devil called up through the portal of the cultists' ritual. Quick, it fights with its claws.";
+                case "Bestiary/MobsDescriptions/dscr_OccultCultist": return ru ? "Служитель культа в чёрном плаще с красной каймой. Бросает проклятые сферы голыми руками. Когда их остаётся пятеро, они бегут к пентаграмме и держат разлом, из которого лезут крылатые черти." : "A cult's servant in a black cloak hemmed with red. Throws cursed spheres with his bare hands. When few are left, they gather at the great circle and call up winged devils.";
+                case "Bestiary/MobsDescriptions/dscr_OccultDevil": return ru ? "Мелкий крылатый чёрт, вылезший из разлома, который открывает ритуал культистов. Быстр и бьёт когтями." : "A small winged devil that climbed out of the rift the cultists' ritual opens. Quick, it fights with its claws.";
             }
             return term;
         }

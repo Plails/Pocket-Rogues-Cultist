@@ -294,15 +294,29 @@ namespace OccultSanctum
 
         public static void Build(Generation gen)
         {
-            g = gen; Builder.Init(gen); L = Room.L; rnd = new System.Random(); occ = new bool[L.W, L.H]; Ritual.Running = false; hallMobs.Clear(); Sermon.End();
+            g = gen; Builder.Init(gen); L = Room.L; rnd = new System.Random(); occ = new bool[L.W, L.H]; Cultist.All.Clear(); Ritual.Called.Clear(); hallMobs.Clear(); Sermon.End();
             var theme = (Theme)rnd.Next(ThemeNames.Length);
             int gx = L.GateX, top = L.TopAt(gx);
-            SanctumPlugin.Log.LogInfo("Sanctum: " + L.Name + ", " + ThemeNames[(int)theme]);
+            // (0.44.0, the user: like the rat king, who may be in his lair or not) the ritual or the general, now and then
+            // both, now and then neither
+            int roll = ForceRoll >= 0 ? ForceRoll : rnd.Next(100);
+            bool wantRitual = roll < 35 || roll >= 70 && roll < 85, wantGeneral = roll >= 35 && roll < 85;
+            if (wantRitual && !L.Circle.HasValue) { wantRitual = false; wantGeneral = true; }
+            while (theme == Theme.Ritual && !wantRitual) theme = (Theme)rnd.Next(ThemeNames.Length);
+            int wantMobs = EnemiesWanted();
+            SanctumPlugin.Log.LogInfo("Sanctum: " + L.Name + ", " + ThemeNames[(int)theme] + ", " + (wantRitual ? wantGeneral ? "the ritual and the general" : "the ritual" : wantGeneral ? "the general" : "neither ritual nor general") + ", enemies wanted: " + wantMobs);
             Bestiary.Visited();                                                  // the bestiary shows the location from now on
             Safe("floor", () =>
             {
+                // (0.44.0, the user's picture) where it meets the cave it breaks up slab by slab (FloorEdge)
+                Dictionary<Vector2Int, Sprite> edge = null;
+                try { edge = FloorEdge.Sprites(L, rnd.Next(100000)); } catch (Exception e) { SanctumPlugin.Log.LogError("Sanctum: the floor's edge: " + e); }
+                int edged = 0;
                 for (int x = 0; x < L.W; x++) for (int y = 0; y < L.H; y++)
-                    if (Fl(x, y)) { var sr = Builder.Sr("occ_floor_big", W(x, y), Builder.floorLayer, Builder.floorOrder + 1, FloorMat); sr.sprite = Art.Tile("occ_floor_big", x % 30, y % 30); }
+                    if (edge != null && Fl(x, y) && edge.TryGetValue(new Vector2Int(x, y), out var es)) { var sr = Builder.Sr("occ_floor_big", W(x, y), Builder.floorLayer, Builder.floorOrder + 1, FloorMat); sr.sprite = es; edged++; }
+                    // (0.43.0) the caves keep the game's own floor of the lair: the hewn stone floor is only in the halls and rooms
+                    else if (Fl(x, y) && !L.IsCave(x, y)) { var sr = Builder.Sr("occ_floor_big", W(x, y), Builder.floorLayer, Builder.floorOrder + 1, FloorMat); sr.sprite = Art.Tile("occ_floor_big", x % 30, y % 30); }
+                if (edged > 0) SanctumPlugin.Log.LogInfo("Sanctum: the stone floor breaks up into the cave over " + edged + " tiles");
             });
             Safe("secret room", () => Secret.Build(rnd, FloorMat));
             var secretFront = Secret.Has ? Secret.WallTile * 2 - Secret.Pass : new Vector2Int(-99, -99);   // the hall tile before the breakable wall
@@ -310,6 +324,8 @@ namespace OccultSanctum
             // the way in and the carpet's lane stay clear of furniture
             Mark(gx - 1, 0, 3, 2);
             foreach (var sr0 in L.Side) Mark(sr0.xMin, sr0.yMin, sr0.width, sr0.height);   // the side rooms are furnished each on its own, later
+            // (0.43.0) the caves too: no furniture of the hall and none of its men there, they get their own dressing
+            for (int x = 0; x < L.W; x++) for (int y = 0; y < L.H; y++) if (L.IsCave(x, y)) occ[x, y] = true;
             // corridors and doorways stay clear: nothing in a passage one or two tiles wide, nor at its mouths
             for (int x = 0; x < L.W; x++) for (int y = 0; y < L.H; y++)
             {
@@ -321,12 +337,18 @@ namespace OccultSanctum
                               || (!Fl(x, y - o - 1) && !Fl(x, y - o + k) && Enumerable.Range(0, k).All(i => Fl(x, y - o + i)));
                 if (narrow) Mark(x - 1, y - 1, 3, 3);
             }
+            // (0.44.0, the user's picture of things standing in a doorway) every way into the hall, however wide: two tiles deep, a tile to each side
+            hallWays.Clear();
+            void Way(int x0, int y0, int w, int h) { Mark(x0, y0, w, h); for (int x = x0; x < x0 + w; x++) for (int y = y0; y < y0 + h; y++) hallWays.Add(new Vector2Int(x, y)); }
+            for (int x = L.HallRect.xMin; x < L.HallRect.xMax; x++) { if (Fl(x, L.HallRect.yMin - 1)) Way(x - 1, L.HallRect.yMin, 3, 2); if (Fl(x, L.HallRect.yMax)) Way(x - 1, L.HallRect.yMax - 2, 3, 2); }
+            for (int y = L.HallRect.yMin; y < L.HallRect.yMax; y++) { if (Fl(L.HallRect.xMin - 1, y)) Way(L.HallRect.xMin, y - 1, 2, 3); if (Fl(L.HallRect.xMax, y)) Way(L.HallRect.xMax - 2, y - 1, 2, 3); }
             bool circle = false; Vector2 cc = default;
-            if (L.Circle.HasValue && (theme == Theme.Ritual || rnd.Next(3) == 0))
+            if (wantRitual)
             {
                 cc = L.Circle.Value;
                 if (FreeRect((int)cc.x - 3, (int)cc.y - 3, 7, 7)) { circle = true; Mark((int)cc.x - 4, (int)cc.y - 4, 9, 9); }   // the circle and a clear ring round it: the cultists stand there in their ritual
             }
+            if (wantRitual && !circle) { SanctumPlugin.Log.LogWarning("Sanctum: no room for the circle, the general instead"); wantGeneral = true; }
             Safe("carpet and altar", () =>
             {
                 if (circle)
@@ -348,7 +370,7 @@ namespace OccultSanctum
                 for (int k = 0; k < 2; k++) Blood(W(gx + R(-2, 2), top - R(1.5f, 3)));
                 if (circle)
                 {
-                    for (int k = 0; k < 6; k++) { float a = k * Mathf.PI / 3f + .5f; Breakables.Candles(W(cc.x + Mathf.Cos(a) * 4.3f, cc.y + Mathf.Sin(a) * 4.3f)); }   // outside the ring the cultists stand on
+                    for (int k = 0; k < 6; k++) { float a = k * Mathf.PI / 3f + .5f; var cp = new Vector2(cc.x + Mathf.Cos(a) * 4.3f, cc.y + Mathf.Sin(a) * 4.3f); if (!hallWays.Contains(new Vector2Int(Mathf.RoundToInt(cp.x), Mathf.RoundToInt(cp.y)))) Breakables.Candles(W(cp.x, cp.y)); }   // outside the ring the cultists stand on
                     Blood(W(cc.x + R(-3, 3), cc.y + R(-3, 3)));
                 }
             });
@@ -386,7 +408,7 @@ namespace OccultSanctum
                 int benches = bar ? rnd.Next(4, 8) : council ? rnd.Next(3, 6) : rnd.Next(0, 2);
                 if (council)                                                               // the council's long table in the middle, benches round it
                 {
-                    int cx = gx + (rnd.Next(2) == 0 ? -3 : 3), cy = Mathf.Clamp(L.ShiftY + (top - L.ShiftY) / 2, L.ShiftY + 3, Mathf.Max(L.ShiftY + 3, top - 4));
+                    int cx = gx + (rnd.Next(2) == 0 ? -3 : 3), cy = Mathf.Clamp(Mathf.RoundToInt(L.Heart.y), L.ShiftY + 3, Mathf.Max(L.ShiftY + 3, top - 4));
                     for (int k = 0; k < 2; k++)
                         if (FreeRect(cx - 1, cy + k * 3 - 1, 2, 1) && FreeRect(cx - 1, cy + k * 3, 2, 1) && FreeRect(cx - 1, cy + k * 3 + 1, 2, 1))
                         {
@@ -480,16 +502,18 @@ namespace OccultSanctum
                 var spots = new List<Vector2Int>();
                 for (int x = 0; x < L.W; x++) for (int y = L.ShiftY + 2; y < L.H; y++) if (Free(x, y)) spots.Add(new Vector2Int(x, y));
                 int hall = 0;
-                for (int x = 0; x < L.W; x++) for (int y = L.ShiftY; y < L.H; y++) if (Fl(x, y)) hall++;
+                for (int x = 0; x < L.W; x++) for (int y = L.ShiftY; y < L.H; y++) if (Fl(x, y) && !L.IsCave(x, y)) hall++;   // (the caves do not crowd the hall)
                 int n = Mathf.Clamp(hall / 50, 2, 5), made = 0;                 // (0.39.0 /38 2..6; 0.39.3, the user again: fewer mobs)
-                if (circle) n = Mathf.Max(n, rnd.Next(6, 8));          // enough of them for the ritual (it begins when five are left)
+                if (circle) n = Mathf.Max(n, rnd.Next(6, 8));          // a full hall for the ritual (it begins when five cultists are left in the whole sanctum)
+                // (0.44.0) in a small hall the circle, the furniture and the doorways take all the marked room: then anywhere nothing stands
+                if (spots.Count < 2 * n + 2) spots.AddRange(HallFloor().Where(p => !spots.Contains(p)));
                 Ritual ritual = circle ? Builder.root.gameObject.AddComponent<Ritual>() : null;
                 if (ritual != null) ritual.Center = W(cc.x, cc.y);
                 for (int i = 0; i < n && spots.Count > 0; i++)
                 {
                     var t = Pick(spots); spots.Remove(t);
                     var m = Cultist.Spawn(W(t.x, t.y));
-                    if (m != null) { made++; Mark(t.x, t.y, 1, 1); ritual?.Cultists.Add(m); hallMobs.Add(m); }
+                    if (m != null) { made++; Mark(t.x, t.y, 1, 1); hallMobs.Add(m); }
                 }
                 // crossbowmen: about half as many as the cultists
                 int xb = Mathf.Max(1, Mathf.RoundToInt(made / 2f)), madeXb = 0;
@@ -509,16 +533,22 @@ namespace OccultSanctum
                 }
                 SanctumPlugin.Log.LogInfo("Sanctum: " + made + " cultists, " + madeXb + " crossbowmen, " + madeSp + " spearmen" + (ritual != null ? ", the circle is ready for their ritual" : ""));
             });
-            Safe("busy in the hall", () => HallBusy(spotsLeft()));
+            Safe("busy in the hall", () =>
+            {
+                // the hall's cultists keep to the hall; in a hall of prayer some of them stand before the altar
+                if (L.HallRect.width > 0) Activity.HomeNow = L.HallRect;
+                Activity.StandingNow = circle || theme == Theme.Ritual || theme == Theme.Chapel || theme == Theme.Cult || theme == Theme.Sacrifice;
+                try { HallBusy(spotsLeft()); } finally { Activity.HomeNow = null; Activity.StandingNow = false; }
+            });
             Safe("elder", () =>
             {
                 // the elder on the pentagram (or, with no circle in this hall, on a sigil near the hall's heart), facing
                 // the way in: that is where his flock gathers
-                Vector2 heart = W(L.GateX, (L.ShiftY + L.TopAt(L.GateX)) / 2f), at;
+                Vector2 heart = W(L.Heart.x, L.Heart.y), at;
                 if (circle) at = W(cc.x, cc.y);
                 else
                 {
-                    var fr = spotsLeft();
+                    var fr = spotsLeft(); if (fr.Count == 0) fr = HallFloor();
                     if (fr.Count == 0) return;
                     var t = fr.OrderBy(q => (W(q.x, q.y) - heart).sqrMagnitude).First(); Mark(t.x, t.y, 1, 1);
                     at = W(t.x, t.y);
@@ -552,15 +582,17 @@ namespace OccultSanctum
                     var fits = pool.Where(x => SideRoom.Fits(x, r)).ToList();
                     string role = fits.Count > 0 ? fits[rnd.Next(fits.Count)] : SideRoom.Tiny[rnd.Next(SideRoom.Tiny.Length)];
                     pool.Remove(role);
-                    SideRoom.Thinning = true; try { SideRoom.Furnish(r, role, L, rnd); } finally { SideRoom.Thinning = false; }
+                    if (SideRoom.ForTest != null) role = SideRoom.ForTest(r) ?? role;
+                    SideRoom.Thinning = SideRoom.ForTest == null; Activity.HomeNow = r; Activity.StandingNow = SideRoom.Holy(role);
+                    try { SideRoom.Furnish(r, role, L, rnd); } finally { SideRoom.Thinning = false; Activity.HomeNow = null; Activity.StandingNow = false; }
                 }
             });
-            Safe("patrols", SpearPatrols);
-            if (Champion.Enabled) Safe("champion", () =>
+            Safe("caves", () => DressCaves(secretFront));
+            if (Champion.Enabled && wantGeneral) Safe("champion", () =>
             {
                 // the cult's champion with his two soldiers, near the hall's heart; they go the rounds of the whole sanctum
-                Vector2 heart = W(L.GateX, (L.ShiftY + L.TopAt(L.GateX)) / 2f);
-                var fr = spotsLeft();
+                Vector2 heart = W(L.Heart.x, L.Heart.y);
+                var fr = spotsLeft(); if (fr.Count == 0) fr = HallFloor();
                 if (fr.Count == 0) return;
                 var t = fr.OrderBy(q => Mathf.Abs((W(q.x, q.y) - heart).magnitude - 3f)).First(); Mark(t.x - 1, t.y - 1, 3, 3);
                 Champion.Place(W(t.x, t.y), heart, rnd);
@@ -568,7 +600,7 @@ namespace OccultSanctum
             if (false) Safe("archmage", () =>      // (0.41.0, the user) the archmage is gone from the game; Magus.cs kept for a rollback
             {
                 // the second champion, the archmage, with two cultists: a free spot farther out from the hall's heart
-                Vector2 heart = W(L.GateX, (L.ShiftY + L.TopAt(L.GateX)) / 2f);
+                Vector2 heart = W(L.Heart.x, L.Heart.y);
                 var fr = spotsLeft();
                 // (the user could not find him: the hall was full and he was left out) - no free spot: any floor will do
                 if (fr.Count == 0) { for (int x = 1; x < L.W - 1; x++) for (int y = L.ShiftY + 2; y < L.H - 1; y++) if (Fl(x, y) && Fl(x - 1, y) && Fl(x + 1, y) && Fl(x, y - 1) && Fl(x, y + 1)) fr.Add(new Vector2Int(x, y)); }
@@ -576,6 +608,8 @@ namespace OccultSanctum
                 var t = fr.OrderBy(q => Mathf.Abs((W(q.x, q.y) - heart).magnitude - 6f)).First(); Mark(t.x - 1, t.y - 1, 3, 3);
                 Magus.Place(W(t.x, t.y), heart, rnd);
             });
+            Safe("more men", () => MoreMen(wantMobs));
+            Safe("patrols", SpearPatrols);
             Safe("passages", Unjam);
             Safe("path grid", PathBlock.Install);
             Safe("dressing", () =>
@@ -583,7 +617,7 @@ namespace OccultSanctum
                 // the corridors: old bones and blood here and there on their floor
                 for (int x = 0; x < L.W; x++) for (int y = L.ShiftY; y < L.H; y++)
                 {
-                    if (!Fl(x, y) || L.Side.Any(r => r.Contains(new Vector2Int(x, y))) || rnd.Next(100) >= 7) continue;
+                    if (!Fl(x, y) || L.IsCave(x, y) || L.Side.Any(r => r.Contains(new Vector2Int(x, y))) || rnd.Next(100) >= 7) continue;
                     bool corridor = (!Fl(x - 1, y) || !Fl(x + 1, y) || !Fl(x, y - 1) || !Fl(x, y + 1)) && (Fl(x - 1, y) && Fl(x + 1, y) || Fl(x, y - 1) && Fl(x, y + 1));
                     if (!corridor) continue;
                     var d = Builder.Sr(rnd.Next(3) == 0 ? "occ_blood_" + rnd.Next(3) : "occ_bones_" + rnd.Next(3), W(x + R(-.3f, .3f), y + R(-.3f, .3f)), Builder.floorLayer, Builder.floorOrder + 4, FloorMat);
@@ -610,6 +644,87 @@ namespace OccultSanctum
         }
 
         static readonly List<Mob> hallMobs = new List<Mob>();
+
+        /// (0.43.0) the caves between the hewn rooms: none of the hall's furniture - skull piles and webs in the nooks,
+        /// now and then a few candles the cult left burning by the rock, old bones and blood on the floor. Things stand
+        /// only where the cave is roomy, never in a passage or by a doorway (Unjam clears what still shuts a way)
+        static void DressCaves(Vector2Int secretFront)
+        {
+            if (L.CaveMask == null) return;
+            var cells = new List<Vector2Int>();
+            for (int x = 0; x < L.W; x++) for (int y = 0; y < L.H; y++) if (L.IsCave(x, y)) cells.Add(new Vector2Int(x, y));
+            if (cells.Count == 0) return;
+            int Around(int x, int y, int r) { int n = 0; for (int i = -r; i <= r; i++) for (int j = -r; j <= r; j++) if (Fl(x + i, y + j)) n++; return n; }
+            bool NearHewn(int x, int y) { for (int i = -2; i <= 2; i++) for (int j = -2; j <= 2; j++) if (Fl(x + i, y + j) && !L.IsCave(x + i, y + j)) return true; return false; }
+            bool ByWall(int x, int y) => !Fl(x - 1, y) || !Fl(x + 1, y) || !Fl(x, y - 1) || !Fl(x, y + 1);
+            bool Nook(int x, int y) => (!Fl(x - 1, y) || !Fl(x + 1, y)) && (!Fl(x, y - 1) || !Fl(x, y + 1));
+            var used = new bool[L.W, L.H];
+            bool Take(Vector2Int p)
+            {
+                for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++)
+                {
+                    int x = p.x + i, y = p.y + j;
+                    if (x >= 0 && y >= 0 && x < L.W && y < L.H && used[x, y]) return false;
+                }
+                used[p.x, p.y] = true; return true;
+            }
+            var spots = cells.Where(p => Around(p.x, p.y, 2) >= 15 && !NearHewn(p.x, p.y) && Mathf.Abs(p.x - secretFront.x) + Mathf.Abs(p.y - secretFront.y) > 2)
+                             .OrderBy(_ => rnd.Next()).ToList();
+            int n = cells.Count, skulls = Mathf.Clamp(n / 110, 2, 7), webs = Mathf.Clamp(n / 90, 2, 8), candles = Mathf.Clamp(n / 70, 3, 10);
+            int madeS = 0, madeW = 0, madeC = 0, decals = 0;
+            foreach (var p in spots.Where(q => Nook(q.x, q.y)))
+            {
+                if (madeS >= skulls) break;
+                if (Take(p)) { Breakables.SkullPile(W(p.x, p.y)); madeS++; }
+            }
+            var web = Prefabs.Cont("SpiderWebObject");
+            if (web != null)
+                foreach (var p in spots.Where(q => Nook(q.x, q.y)))
+                {
+                    if (madeW >= webs) break;
+                    if (Take(p)) { Builder.Own(Builder.Spawn(web, W(p.x, p.y), R(0, 360))); madeW++; }
+                }
+            foreach (var p in spots.Where(q => ByWall(q.x, q.y)))
+            {
+                if (madeC >= candles) break;
+                if (Take(p)) { Breakables.Candles(W(p.x + R(-.15f, .15f), p.y + R(-.15f, .15f))); madeC++; }
+            }
+            // (0.44.0) the cult's goods left by the rock: barrels, crates and sacks in twos and threes
+            int goods = Mathf.Clamp(n / 45, 4, 14), madeG = 0;
+            string[][] heaps = { new[] { "Barrel", "BarrelAlt", "Barrel" }, new[] { "Box", "Box2", "Box3" }, new[] { "GroundBag", "Jug", "GroundBag" }, new[] { "Logs", "GroundWoods", "Box" } };
+            foreach (var p in spots.Where(q => ByWall(q.x, q.y)))
+            {
+                if (madeG >= goods) break;
+                if (!Take(p)) continue;
+                var heap = heaps[rnd.Next(heaps.Length)]; int k = 0;
+                foreach (var q in new[] { p, p + Vector2Int.right, p + Vector2Int.up, p + Vector2Int.left, p + Vector2Int.down })
+                {
+                    if (k >= 3 || k > 0 && (rnd.Next(3) == 0 || !L.IsCave(q.x, q.y) || !ByWall(q.x, q.y) || used[q.x, q.y])) continue;
+                    var pr = Prefabs.Cont(heap[k]); if (pr == null) continue;
+                    Builder.Own(Builder.Spawn(pr, W(q.x, q.y), 0f)); used[q.x, q.y] = true; k++; madeG++;
+                }
+            }
+            foreach (var p in cells)                                                   // pictures on the floor: they stop nobody
+            {
+                if (rnd.Next(100) >= 6) continue;
+                var d = Builder.Sr(rnd.Next(3) == 0 ? "occ_blood_" + rnd.Next(3) : "occ_bones_" + rnd.Next(3), W(p.x + R(-.3f, .3f), p.y + R(-.3f, .3f)), Builder.floorLayer, Builder.floorOrder + 4, FloorMat);
+                d.transform.rotation = Quaternion.Euler(0, 0, rnd.Next(360));
+                decals++;
+            }
+            SanctumPlugin.Log.LogInfo($"Sanctum: caves of {n} tiles: {madeS} skull piles, {madeW} webs, {madeC} candles, {madeG} barrels, crates and sacks, {decals} bones and blood");
+        }
+
+        static readonly HashSet<Vector2Int> hallWays = new HashSet<Vector2Int>();
+        /// every tile of the hall on which nothing and nobody stands
+        static List<Vector2Int> HallFloor()
+        {
+            Physics2D.SyncTransforms();
+            var l = new List<Vector2Int>(); var h = L.HallRect.width > 0 ? L.HallRect : new RectInt(0, L.ShiftY + 2, L.W, L.H - L.ShiftY - 2);
+            for (int x = h.xMin; x < h.xMax; x++) for (int y = Mathf.Max(h.yMin, L.ShiftY + 2); y < h.yMax; y++)
+                if (Fl(x, y) && !L.IsCave(x, y) && !L.Side.Any(r => r.Contains(new Vector2Int(x, y))) && !Physics2D.OverlapCircleAll(W(x, y), 0.45f).Any(c => c != null && !c.isTrigger)) l.Add(new Vector2Int(x, y));
+            return l;
+        }
+
         static List<Vector2Int> spotsLeft()
         {
             var l = new List<Vector2Int>();
@@ -633,32 +748,108 @@ namespace OccultSanctum
                             && a.What != Activity.Kind.Execute && a.What != Activity.Kind.Train && a.What != Activity.Kind.Shoot)
                 .OrderBy(_ => rnd.Next()).ToList();
             if (men.Count == 0) return;
-            Vector2 heart = W(L.GateX, (L.ShiftY + L.TopAt(L.GateX)) / 2f);
-            var stores = new[] { "warehouse", "store", "armory", "prison", "forge", "training", "guardpost", "pantry", "cell" };
-            var rooms = SideRoom.Rooms.Select(x => (c: W(x.r.xMin + x.r.width / 2f - .5f, x.r.yMin + x.r.height / 2f - .5f), x.role)).ToList();
-            int i = 0, groups = 0;
-            while (i < men.Count)
+            Vector2 heart = W(L.Heart.x, L.Heart.y);
+            // (0.44.0, the user: the spearmen and the crossbowmen go the rounds of the whole place, the caves too) two or
+            // three to a patrol, those who stand near each other together
+            int groups = 0, all = men.Count;
+            var sizes = new List<int>();
+            while (men.Count > 0)
             {
-                int left = men.Count - i, n = left <= 4 ? left : rnd.Next(2, 5);
-                if (left - n == 1) n = n == 4 ? 3 : n + 1;
-                var g = men.GetRange(i, n); i += n; groups++;
-                var lead = g[0];
-                var pts = rooms.Where(x => stores.Contains(x.role)).OrderBy(_ => rnd.Next()).Take(2)
-                               .Concat(rooms.Where(x => !stores.Contains(x.role)).OrderBy(_ => rnd.Next()).Take(rnd.Next(2, 4)))
-                               .Select(x => x.c).ToList();
-                // nearest first, then on from one to the next; and the hall
-                var route = new List<Vector2>(); Vector2 at = lead.transform.position;
-                while (pts.Count > 0) { var nx = pts.OrderBy(p => (p - at).sqrMagnitude).First(); route.Add(nx); pts.Remove(nx); at = nx; }
-                route.Add(heart + new Vector2(R(-2, 2), R(-1.5f, 1.5f)));
-                lead.What = Activity.Kind.Patrol; lead.Route = route.ToArray(); lead.Look = heart; lead.Leader = null; lead.Mates.Clear();
-                for (int k = 1; k < g.Count; k++)
+                int n = men.Count <= 3 ? men.Count : men.Count == 4 ? 2 : rnd.Next(2, 4);
+                var lead = men[0]; Vector2 at = lead.transform.position;
+                var grp = men.OrderBy(m => m == lead ? -1f : ((Vector2)m.transform.position - at).sqrMagnitude).Take(n).ToList();
+                men.RemoveAll(m => grp.Contains(m)); groups++; sizes.Add(n);
+                lead.What = Activity.Kind.Patrol; lead.Route = Rounds(at); lead.Look = heart; lead.Leader = null; lead.Home = null; lead.Mates.Clear();
+                for (int k = 1; k < grp.Count; k++)
                 {
-                    var f = g[k];
-                    f.What = Activity.Kind.Follow; f.Leader = lead.transform; f.Slot = k; f.Route = null; f.Mates.Clear();
+                    var f = grp[k];
+                    f.What = Activity.Kind.Follow; f.Leader = lead.transform; f.Slot = k; f.Route = null; f.Home = null; f.Mates.Clear();
                     lead.Mates.Add(f);
                 }
             }
-            SanctumPlugin.Log.LogInfo("Sanctum: " + men.Count + " soldiers go the rounds in " + groups + " group(s)");
+            SanctumPlugin.Log.LogInfo("Sanctum: " + all + " soldiers go the rounds in " + groups + " patrol(s) of " + string.Join(", ", sizes));
+        }
+
+        /// the round of a patrol: three places in the caves, two or three rooms and the hall, from the nearest on
+        static Vector2[] Rounds(Vector2 at)
+        {
+            var pts = SideRoom.Rooms.OrderBy(_ => rnd.Next()).Take(rnd.Next(2, 4)).Select(x => W(x.r.xMin + x.r.width / 2f - .5f, x.r.yMin + x.r.height / 2f - .5f))
+                      .Concat(L.CaveSpots(9).OrderBy(_ => rnd.Next()).Take(3).Select(c => W(c.x, c.y))).ToList();
+            pts.Add(W(L.Heart.x, L.Heart.y) + new Vector2(R(-2, 2), R(-1.5f, 1.5f)));
+            var route = new List<Vector2>();
+            while (pts.Count > 0) { var nx = pts.OrderBy(p => (p - at).sqrMagnitude).First(); route.Add(nx); pts.Remove(nx); at = nx; }
+            return route.ToArray();
+        }
+
+        internal static int ForceRoll = -1;                // (for the test) the roll for the ritual and the general
+
+        /// (0.44.0, the user: as many enemies as in the tomb, and by the floor) the game's own count for its tomb
+        /// (Generation.RandomEnemies): 42 at most there, 70 to 100 % of it at random, more from the 9th, the 26th and the
+        /// 51st floor on
+        static int EnemiesWanted()
+        {
+            int deep = PlayerPrefs.GetInt("curDeep", 1), max = 42;
+            bool many = false; try { many = TowerMod.isActive(TowerMod.ModTypes.MobsMany); } catch { }
+            if (many) max = (int)(max * 1.3f) + 10;
+            int n = rnd.Next((int)(max * 0.7f), max);
+            n += deep > 50 ? 15 : deep > 25 ? 10 : deep > 8 ? 5 : 0;
+            if (many) n = (int)(n * 1.45f);
+            return Mathf.RoundToInt(n * Mathf.Clamp(SanctumPlugin.CfgMobs.Value, 10, 300) / 100f);
+        }
+
+        /// the hall, the rooms and the general have their men: the rest, up to the count wanted, are patrols of soldiers
+        /// out in the caves (or the corridors) and more cultists about the rooms
+        static void MoreMen(int want)
+        {
+            int have = GameManager.Instance.mobsGo.Count(m => m != null), need = want - have;
+            if (need <= 0) { SanctumPlugin.Log.LogInfo("Sanctum: " + have + " enemies, no more needed"); return; }
+            Physics2D.SyncTransforms();
+            bool Open(Vector2 p) => !Physics2D.OverlapCircleAll(p, 0.4f).Any(c => c != null && !c.isTrigger);
+            var gate = W(L.GateX, 0);
+            // where patrols start: roomy places of the caves, or the corridors; none near the way in
+            var starts = L.CaveMask != null ? L.CaveSpots(12) : new List<Vector2Int>();
+            if (L.CaveMask == null)
+            {
+                var cor = new List<Vector2Int>();
+                for (int x = 0; x < L.W; x++) for (int y = L.ShiftY + 2; y < L.H; y++)
+                { var v = new Vector2Int(x, y); if (Fl(x, y) && !L.HallRect.Contains(v) && !L.Side.Any(r => r.Contains(v))) cor.Add(v); }
+                foreach (var v in cor.OrderBy(_ => rnd.Next())) if (starts.Count < 12 && starts.All(o => (o - v).sqrMagnitude > 25)) starts.Add(v);
+            }
+            starts = starts.Where(p => (W(p.x, p.y) - gate).magnitude > 11f + 0f && Mathf.Abs(p.y - L.ShiftY) + Mathf.Abs(p.x - L.GateX) > 8).OrderBy(_ => rnd.Next()).ToList();
+            int soldiers = 0, cultists = 0, si = 0;
+            int forSoldiers = Mathf.RoundToInt(need * 0.65f);
+            while (soldiers < forSoldiers && starts.Count > 0 && si < 40)
+            {
+                var c = W(starts[si % starts.Count].x, starts[si % starts.Count].y); si++;
+                int n = Mathf.Min(rnd.Next(2, 4), Mathf.Max(2, forSoldiers - soldiers)), got = 0;
+                foreach (var o in new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(-1, 0), new Vector2(0, 1), new Vector2(0, -1), new Vector2(1, 1), new Vector2(-1, -1) })
+                {
+                    if (got >= n) break;
+                    var p = c + o; if (!Room.In(p) || !Open(p)) continue;
+                    var m = (got + si) % 2 == 0 ? Crossbowman.Spawn(p) : Spearman.Spawn(p);
+                    if (m == null) continue;
+                    Activity.Give(m, Activity.Kind.Guard, c); got++; soldiers++;
+                }
+                Physics2D.SyncTransforms();
+            }
+            // the cultists: into the rooms with the fewest people first, each to walk about in his own room
+            var rooms = SideRoom.Rooms.Select(x => x.r).ToList(); if (L.HallRect.width > 0) { rooms.Add(L.HallRect); rooms.Add(L.HallRect); }
+            var count = rooms.Select(r => GameManager.Instance.mobsGo.Count(m => m != null && r.Contains(new Vector2Int(Mathf.RoundToInt(m.transform.position.x - Room.O.x), Mathf.RoundToInt(m.transform.position.y - Room.O.y))))).ToList();
+            for (int g = 0; g < 80 && soldiers + cultists < need && rooms.Count > 0; g++)
+            {
+                int i = Enumerable.Range(0, rooms.Count).OrderBy(k => count[k] * 30f / (rooms[k].width * rooms[k].height) + rnd.NextDouble() * 0.5).First();
+                count[i]++;
+                for (int t = 0; t < 14; t++)
+                {
+                    int x = rnd.Next(rooms[i].xMin, rooms[i].xMax), y = rnd.Next(rooms[i].yMin, rooms[i].yMax);
+                    if (!Fl(x, y) || !Open(W(x, y))) continue;
+                    Activity.HomeNow = rooms[i];
+                    try { if (Activity.Give(Cultist.Spawn(W(x, y)), Activity.Kind.Roam, W(x, y)) != null) cultists++; } finally { Activity.HomeNow = null; }
+                    Physics2D.SyncTransforms();
+                    break;
+                }
+            }
+            SanctumPlugin.Log.LogInfo($"Sanctum: {have} enemies in the hall and the rooms, {soldiers} soldiers more out on patrol, {cultists} cultists more in the rooms; wanted {want}");
         }
 
         /// every free floor tile must be reachable from the way in. Where something stands in the way (a thing bigger
@@ -740,7 +931,7 @@ namespace OccultSanctum
         static void HallBusy(List<Vector2Int> free)
         {
             if (hallMobs.Count == 0) return;
-            Vector2 heart = W(L.GateX, (L.ShiftY + L.TopAt(L.GateX)) / 2f);
+            Vector2 heart = W(L.Heart.x, L.Heart.y);
             var props = UnityEngine.Object.FindObjectsOfType<Container>().Where(c => c != null && c.name.StartsWith("Sanctum_occ_", StringComparison.Ordinal) && !InSide(c.transform.position)).ToList();
             var lecterns = new Queue<Container>(props.Where(c => c.name == "Sanctum_occ_lectern"));
             var holy = new Queue<Container>(props.Where(c => c.name == "Sanctum_occ_statue" || c.name == "Sanctum_occ_altar").OrderBy(_ => rnd.Next()));
@@ -797,7 +988,7 @@ namespace OccultSanctum
                     Activity.Give(m, Activity.Kind.Inspect, heart, new[] { focus }.Concat(sights.Where(s => s != focus).OrderBy(_ => rnd.Next()).Take(3)).ToArray());
                 }
                 else if (k < 6) { var w = Activity.Give(m, Activity.Kind.Wander, at); if (w != null) w.Radius = 3f; }
-                else if (k < 7 && free.Count > 1) Activity.Give(m, Activity.Kind.Patrol, at, at, W(Pick(free).x, Pick(free).y), W(Pick(free).x, Pick(free).y));
+                else if (k < 7 && !cult && free.Count > 1) Activity.Give(m, Activity.Kind.Patrol, at, at, W(Pick(free).x, Pick(free).y), W(Pick(free).x, Pick(free).y));
                 else Activity.Give(m, Activity.Kind.Guard, heart + new Vector2(R(-3, 3), R(-3, 3)));
             }
         }
@@ -891,6 +1082,8 @@ namespace OccultSanctum
     public static class Breakables
     {
         static GameObject rockParticles; static AudioClip rockSound; static bool looked;
+        /// stone breaking, heard from afar (the ritual's rift)
+        public static void StoneSound(Vector2 at) { try { LookUp(); if (rockSound != null) SFXController.Instance.PlaySFX(new[] { rockSound }, at, 0f, 1f, 160f); } catch { } }
 
         static void LookUp()
         {
@@ -954,13 +1147,19 @@ namespace OccultSanctum
         /// along the two tiles it was given: centred between two tiles side by side -> lengthwise left-right, between two
         /// tiles one above the other -> up-down; turned the quarter that has its front (its upper edge) towards the
         /// open floor, not the wall
+        /// (0.44.0) the tiles alone say how a long thing lies, not the wall by it: racks in rows were turned along a wall one by one
+        public static bool ByTiles;
         static float AlongItsTiles(Vector2 pos, float rot, Vector2? box)
         {
             if (!box.HasValue || box.Value.x < box.Value.y * 1.4f) return rot;
+            float hx = Mathf.Abs((pos.x - Room.O.x) - Mathf.Round(pos.x - Room.O.x)), hy = Mathf.Abs((pos.y - Room.O.y) - Mathf.Round(pos.y - Room.O.y));
+            if (!(ByTiles && (hx > 0.3f) != (hy > 0.3f)))
             // (0.39.0, the user's picture: an altar stood with its long side away from the wall it was set against)
             // a long thing against ONE wall lies along that wall, whatever tiles it was put between
             {
-                bool wN = !Room.In(pos + Vector2.up * 1.1f), wS = !Room.In(pos + Vector2.down * 1.1f), wE = !Room.In(pos + Vector2.right * 1.1f), wW = !Room.In(pos + Vector2.left * 1.1f);
+                // (0.44.0: a pillar or a corner is no wall - it must go on to both sides)
+                bool Wall(Vector2 to) { var sd = new Vector2(to.y, to.x) * .9f; return !Room.In(pos + to * 1.1f) && !Room.In(pos + to * 1.1f + sd) && !Room.In(pos + to * 1.1f - sd); }
+                bool wN = Wall(Vector2.up), wS = Wall(Vector2.down), wE = Wall(Vector2.right), wW = Wall(Vector2.left);
                 bool horizWall = wN ^ wS, vertWall = wE ^ wW;
                 if (horizWall != vertWall)
                 {

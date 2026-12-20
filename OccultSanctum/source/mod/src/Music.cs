@@ -19,11 +19,14 @@ namespace OccultSanctum
 
         public static void Load()
         {
+#if !NO_MUSIC
             if (loading) return;
             loading = true;
             Host.StartCoroutine(LoadAll());
+#endif
         }
 
+#if !NO_MUSIC
         static IEnumerator LoadAll()
         {
             string dir = Path.Combine(SanctumPlugin.Dir, "SanctumMusic");
@@ -47,6 +50,7 @@ namespace OccultSanctum
             }
             if (Flow.InSanctum) Start();
         }
+#endif
 
         /// the sanctum's music now (on arrival)
         public static void Start()
@@ -62,6 +66,7 @@ namespace OccultSanctum
         }
     }
 
+#if !NO_MUSIC
     [HarmonyPatch(typeof(MusicController), "NextSample")]
     internal static class MusicPatch
     {
@@ -70,4 +75,5 @@ namespace OccultSanctum
             try { return !Music.Pick(__instance); } catch { return true; }
         }
     }
+#endif
 }
