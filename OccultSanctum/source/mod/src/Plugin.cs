@@ -10,7 +10,7 @@ using UnityEngine;
 
 namespace OccultSanctum
 {
-    [BepInPlugin("custom.pocketrogues.occultsanctum", "Occult Sanctum - a cultist sub-location of the Void Crypt", "0.45.0")]
+    [BepInPlugin("custom.pocketrogues.occultsanctum", "Occult Sanctum - a cultist sub-location of the Void Crypt", "0.45.1")]
     public class SanctumPlugin : BaseUnityPlugin
     {
         public static ManualLogSource Log;

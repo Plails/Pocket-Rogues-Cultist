@@ -3,10 +3,10 @@ using UnityEngine;
 
 namespace OccultSanctum
 {
-    /// An occult gate in a wall, drawn like the game's lair gates: a low stone bar between two lumpy posts with horned
-    /// skulls, over a black hole in the wall. It works with the game's own UO_Move_to_Location, like the gates of the
+    /// An occult gate in a wall (0.45.1, the user's choice): sharpened stakes set in an arc over a black hole, an iron hoop
+    /// nailed across them, seen from above like the game's own gates. It works with the game's own UO_Move_to_Location, like the gates of the
     /// rat hole or the goblin pantry: the one on a crypt floor saves the floor and loads the sanctum, the one in the
-    /// sanctum loads the floor back. Once used, the floor's gates are blocked with rubble.
+    /// sanctum loads the floor back. Once used, the floor's gates are broken down: snapped stakes heaped in the way.
     public class Gate : MonoBehaviour
     {
         public bool Inner;          // the one inside the sanctum (the way back)
@@ -17,9 +17,9 @@ namespace OccultSanctum
         UO_Move_to_Location move;
         bool buttonShown;
 
-        // the picture is the game's goblin pantry gate (40 x 21 px) with white marble posts; the bar sits a little
-        // back into the wall
-        const float Inset = 0.05f;   // almost flush with the wall face: the gate stands out of the wall
+        // the picture (56 x 27 px, artgen/gate_stakes.py) lies across the wall's edge: the stakes' points on the wall, the
+        // lowest stake on either side out on the floor
+        const float Inset = 0.05f;   // almost flush with the wall face
 
         /// wallEdge = the middle of the wall's edge on the floor side; inner gates face north, outer ones south
         public static Gate Create(Vector2 wallEdge, bool inner, bool sealedUp, string floorKey, int layer, int order, Material lit, int wallLayer, Transform parent)
@@ -35,14 +35,12 @@ namespace OccultSanctum
             g.Sealed = sealedUp;
             g.FloorKey = floorKey;
             g.usePos = wallEdge + face * 0.35f;
-            Builder.Sr("occ_gate", at, layer, order + 10, lit, go.transform).transform.localRotation = Quaternion.identity;
-            // used gates: the way between the posts is heaped with fallen stone
-            if (sealedUp) Builder.Sr("occ_rubble", at + face * 0.1f, layer, order + 11, lit, go.transform).transform.localRotation = Quaternion.identity;
-            foreach (float sx in new[] { -0.6f, 0.6f })        // the posts are solid, the way between them is open
+            Builder.Sr(sealedUp ? "occ_gate_broken" : "occ_gate", at, layer, order + 10, lit, go.transform).transform.localRotation = Quaternion.identity;
+            foreach (float sx in new[] { -0.82f, 0.82f })      // the outer stakes are solid, the way between them is open
             {
                 var p = new GameObject("GatePost");
                 p.transform.SetParent(go.transform, false);
-                p.transform.localPosition = new Vector3(sx, 0f, 0f);
+                p.transform.localPosition = new Vector3(sx, -0.1f, 0f);
                 p.layer = wallLayer;
                 p.AddComponent<CircleCollider2D>().radius = 0.3f;
             }
