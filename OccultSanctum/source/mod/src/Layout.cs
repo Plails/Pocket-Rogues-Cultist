@@ -31,8 +31,6 @@ namespace OccultSanctum
         /// the middle of the great hall (in tiles)
         public Vector2 Heart => HallRect.width > 0 ? new Vector2(HallRect.xMin + (HallRect.width - 1) / 2f, HallRect.yMin + (HallRect.height - 1) / 2f) : new Vector2(GateX, (ShiftY + TopAt(GateX)) / 2f);
         public bool IsCave(int x, int y) => CaveMask != null && x >= 0 && y >= 0 && x < W && y < H && CaveMask[x, y];
-        /// how often (in %) the sanctum is cut in caves; set from the config
-        public static int CavePercent = 80;
 
         public bool Floor(int x, int y) => x >= 0 && y >= 0 && x < W && y < H && fl[x, y];
 
@@ -165,12 +163,11 @@ namespace OccultSanctum
         public static Layout Pick(System.Random rnd)
         {
             Rn = rnd;
-            bool caves = rnd.Next(100) < CavePercent;                                  // (chosen once: a spoilt plan is tried again, not dropped)
             for (int tries = 0; tries < 30; tries++)
             {
-                // (0.43.0) caves now and then: the hall and the side rooms cut in the rock, caves between them;
-                // else most visits a complex of rooms and corridors, else one of the great halls
-                bool cave = caves && tries < 25;
+                // (0.46.0, the user: every sanctum made by one rule) always the cracks with the rooms hewn on them; a
+                // spoilt plan is tried again, and only if it spoils 25 times running a complex of rooms and corridors
+                bool cave = tries < 25;
                 var l = (cave ? Cave() : rnd.Next(100) < 90 ? Complex() : Plain[rnd.Next(Plain.Length)]())?.Done();
                 if (l == null || !l.Floor(l.GateX, 0) || !l.Connected()) { Debug.LogWarning("Sanctum layout " + (l?.Name ?? "caves") + " is not whole, another one"); continue; }
                 if (!l.Name.StartsWith("Комплекс") && !l.Name.StartsWith("Пещеры") && rnd.Next(2) == 1) l = l.Mirror();

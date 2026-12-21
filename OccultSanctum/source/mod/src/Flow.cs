@@ -61,7 +61,6 @@ namespace OccultSanctum
         public static void BuildMap(Generation gen)
         {
             var rnd = new System.Random();
-            Layout.CavePercent = Mathf.Clamp(SanctumPlugin.CfgCaveChance.Value, 0, 100);
             L = Layout.Pick(rnd);
             Secret.Plan(L, rnd);
             int sx = L.W + 2 * Margin, sy = L.H + 2 * Margin;

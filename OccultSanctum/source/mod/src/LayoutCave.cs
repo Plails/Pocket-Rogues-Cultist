@@ -4,128 +4,29 @@ using UnityEngine;
 
 namespace OccultSanctum
 {
-    /// (0.44.0, the user: the cult lives in the cracks of the rock; the first caves were long narrow ways with dead ends
-    /// round square rooms) one broad cave in the middle, with islands of rock standing in it and ways round them; the
-    /// great hall and the side rooms are hewn in the rock round the cave and open straight into it. The cave itself is
-    /// made the game's way (GenerateCave): rock and floor thrown at random, smoothed till the noise clots, every part cut
-    /// off joined by a tunnel, then more tunnels where the way round is long (the game's "extra connections").
+    /// (0.46.0, the user: the cult came into the cracks of the rock first and hewed its rooms there afterwards; the
+    /// cracks are to be made the way the game makes its own caves, crooked cracks and not broad halls or rounded
+    /// corridors; every sanctum is made so) first the cracks, by the game's own rule (GenerateCave.GenerateMap): rock
+    /// thrown at random over half the ground, smoothed ONCE in place, every crack cut off joined to the rest by a
+    /// straight passage between their nearest edges (the game's CreatePassage). Then the great hall is hewn on the
+    /// cracks in the middle, and the side rooms on the cracks round it, each opening where a crack runs into its wall.
     public partial class Layout
     {
+        // the cracks: how much of the ground is rock at first (the game's tombs: 49 and 51), how much of the ground
+        // the cracks may take at most, and how much of them may be broad (in a 6 x 6 square of floor)
+        public static int KFill0 = 50, KFill1 = 52, KFloorMax = 52, KBroadMax = 30, KBalance = 65;
+
         static Layout Cave()
         {
-            int hw = Odd(11, 15), hh = N(11, 13);
-            int W = N(41, 46), H = N(36, 41), gx = W / 2 + N(-4, 4);
-            var l = new Layout { Name = "Пещеры", W = W, H = H, GateX = gx };
-            // the hall: at the far end, or nearer the middle - then the cave runs right round it
-            int hy = Rn.Next(3) > 0 ? N(H - hh - 5, H - hh - 3) : N(12, H - hh - 8);
-            var hall = R(gx - hw / 2, hy, hw, hh);
-            var mouth = R(gx - 1, 0, 3, 3);                                                  // the corridor of the way in comes out here
-            l.Rects.Add(hall);
-            l.Entry = mouth; l.HallRect = hall; l.Circle = new Vector2(gx, hall.yMin + hh / 2); l.Top = hall.yMax - 1;
-
-            // rock everywhere; the hewn parts are fixed: their floor, and rock two tiles thick round them
-            var rock = new bool[W, H]; var fixd = new bool[W, H]; var seed = new bool[W, H];
-            for (int x = 0; x < W; x++) for (int y = 0; y < H; y++) rock[x, y] = true;
+            int W = N(44, 48), H = N(40, 44);
+            var rock = new bool[W, H]; var fixd = new bool[W, H];
             bool In(int x, int y) => x >= 0 && y >= 0 && x < W && y < H;
             bool Inner(int x, int y) => x >= 1 && y >= 1 && x < W - 1 && y < H - 1;
             void Fix(RectInt r, bool isRock) { for (int x = r.xMin; x < r.xMax; x++) for (int y = r.yMin; y < r.yMax; y++) if (In(x, y)) { fixd[x, y] = true; rock[x, y] = isRock; } }
             RectInt Grow(RectInt r, int k) => R(r.xMin - k, r.yMin - k, r.width + 2 * k, r.height + 2 * k);
-            bool Untouched(RectInt r) { for (int x = r.xMin; x < r.xMax; x++) for (int y = r.yMin; y < r.yMax; y++) if (In(x, y) && (fixd[x, y] || seed[x, y])) return false; return true; }
+            bool Untouched(RectInt r) { for (int x = r.xMin; x < r.xMax; x++) for (int y = r.yMin; y < r.yMax; y++) if (!In(x, y) || fixd[x, y]) return false; return true; }
             // the rock walls of two rooms may run into one, but no room stands on a doorway
-            bool Clear(RectInt r) { for (int x = r.xMin; x < r.xMax; x++) for (int y = r.yMin; y < r.yMax; y++) if (In(x, y) && (fixd[x, y] && !rock[x, y] || seed[x, y])) return false; return true; }
-            void Seed(int cx, int cy, int rad) { for (int x = cx - rad; x <= cx + rad; x++) for (int y = cy - rad; y <= cy + rad; y++) if (Inner(x, y) && (x - cx) * (x - cx) + (y - cy) * (y - cy) <= rad * rad + 1) seed[x, y] = true; }
-            Fix(Grow(hall, 2), true); Fix(hall, false);
-            Fix(R(gx - 3, 0, 7, 3), true); Fix(mouth, false);
-            Seed(gx, 5, 3);
-
-            // a doorway: through the wall (2 thick), out into the cave. d = tiles out from the room, k = across the
-            // doorway (-1 and cw are its side walls)
-            Vector2Int P(RectInt r, char s, int at, int d, int k) =>
-                s == 'w' ? new Vector2Int(r.xMin - d, r.yMin + at + k) : s == 'e' ? new Vector2Int(r.xMax - 1 + d, r.yMin + at + k)
-              : s == 'n' ? new Vector2Int(r.xMin + at + k, r.yMax - 1 + d) : new Vector2Int(r.xMin + at + k, r.yMin - d);
-            bool TryDoor(RectInt r, char s, int wallLen, int cw, int at)
-            {
-                const int len = 2;
-                if (at < 1 || at + cw > wallLen - 1) return false;
-                for (int d = 1; d <= len + 3; d++)                                            // beyond the wall: room for the cave
-                    for (int k = 0; k < cw; k++)
-                    {
-                        var p = P(r, s, at, d, k);
-                        if (!Inner(p.x, p.y) || (d > len && fixd[p.x, p.y])) return false;
-                    }
-                for (int d = 1; d <= len; d++)
-                    for (int k = -1; k <= cw; k++)
-                    {
-                        var p = P(r, s, at, d, k);
-                        if (!In(p.x, p.y)) continue;
-                        fixd[p.x, p.y] = true; rock[p.x, p.y] = k < 0 || k == cw;
-                    }
-                var e = P(r, s, at, len + 2, cw / 2); Seed(e.x, e.y, 2);
-                return true;
-            }
-            int Wall(RectInt r, char s) => s == 'w' || s == 'e' ? r.height : r.width;
-
-            // the great hall: a broad way in opposite the altar, others on its sides
-            int ways = 0;
-            if (TryDoor(hall, 's', hw, 3, hw / 2 - 1)) ways++;
-            foreach (char s in new[] { 'w', 'e' })
-                if (TryDoor(hall, s, hh, Rn.Next(2) == 0 ? 3 : 2, N(2, hh - 6)) ) ways++;
-            if (ways == 0) return null;
-
-            // the side rooms, hewn square in the rock: mostly out by the edges, so the middle is left to the cave
-            int want = N(5, 7);
-            Vector2 mid = new Vector2(W / 2f, H / 2f);
-            for (int tries = 0; tries < 60 && l.Side.Count < want; tries++)
-            {
-                bool big = Rn.Next(4) == 0;
-                int rw = big ? N(8, 10) : N(5, 8), rh = big ? N(7, 9) : N(5, 8);
-                if (Mathf.Max(rw, rh) > Mathf.Min(rw, rh) * 3 / 2 + 1) continue;
-                RectInt? best = null; float score = float.MaxValue;
-                for (int k = 0; k < 24; k++)
-                {
-                    var c = R(N(2, W - 2 - rw), N(2, H - 2 - rh), rw, rh);
-                    if (!Untouched(Grow(c, 1)) || !Clear(Grow(c, 3))) continue;
-                    float edge = Mathf.Min(Mathf.Min(c.xMin, W - c.xMax), Mathf.Min(c.yMin, H - c.yMax)) + (float)Rn.NextDouble() * 2.5f;
-                    if (edge < score) { score = edge; best = c; }
-                }
-                if (best == null) continue;
-                var room = best.Value;
-                var fixWas = (bool[,])fixd.Clone(); var rockWas = (bool[,])rock.Clone();
-                Fix(Grow(room, 2), true); Fix(room, false);
-                var to = mid - room.center;
-                char sx = to.x < 0 ? 'w' : 'e', sy = to.y < 0 ? 's' : 'n';
-                var sides = Mathf.Abs(to.x) > Mathf.Abs(to.y) ? new List<char> { sx, sy } : new List<char> { sy, sx };
-                if (Rn.Next(4) == 0) sides.Reverse();
-                bool door = false; char first = ' ';
-                foreach (char s in sides)
-                {
-                    int wl = Wall(room, s), cw = wl >= 7 && Rn.Next(3) == 0 ? 3 : 2;
-                    if (TryDoor(room, s, wl, cw, Rn.Next(3) > 0 ? (wl - cw) / 2 : N(1, wl - 1 - cw)) || TryDoor(room, s, wl, 2, (wl - 2) / 2)) { door = true; first = s; break; }
-                }
-                if (!door)                                                                    // no way into it: give its rock back
-                { fixd = fixWas; rock = rockWas; continue; }
-                if (Rn.Next(4) == 0) foreach (char s in sides) if (s != first && TryDoor(room, s, Wall(room, s), 2, (Wall(room, s) - 2) / 2)) break;   // now and then a second door
-                l.Side.Add(room); l.Rects.Add(room);
-            }
-            if (l.Side.Count < 4) return null;
-
-            // the cave: noise, more floor than rock, then smoothed (the game's own rule, its smoothValue 4)
-            int fill = N(36, 41);
-            for (int x = 0; x < W; x++) for (int y = 0; y < H; y++)
-                if (!fixd[x, y]) rock[x, y] = !Inner(x, y) || (!seed[x, y] && Rn.Next(100) < fill + (x < 3 || y < 3 || x > W - 4 || y > H - 4 ? 25 : 0));
-            void Smooth()
-            {
-                var nx = (bool[,])rock.Clone();
-                for (int x = 1; x < W - 1; x++) for (int y = 1; y < H - 1; y++)
-                {
-                    if (fixd[x, y] || seed[x, y]) continue;
-                    int c = 0;
-                    for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) if ((dx != 0 || dy != 0) && rock[x + dx, y + dy]) c++;
-                    if (c > 4) nx[x, y] = true; else if (c < 4) nx[x, y] = false;
-                }
-                rock = nx;
-            }
-            for (int it = 0; it < 4; it++) Smooth();
+            bool Clear(RectInt r) { for (int x = r.xMin; x < r.xMax; x++) for (int y = r.yMin; y < r.yMax; y++) if (In(x, y) && fixd[x, y] && !rock[x, y]) return false; return true; }
 
             // the parts of the floor (or of the rock), each on its own (4-connected)
             var lab = new int[W, H];
@@ -152,119 +53,232 @@ namespace OccultSanctum
                 return parts;
             }
             bool HasFixed(List<Vector2Int> part) { foreach (var p in part) if (fixd[p.x, p.y]) return true; return false; }
-            void Dig(int x, int y, int rad)                                                    // a round of floor, like the game's DrawCircle
+            void Dig(int x, int y, int rad)                                                    // a round of floor
             {
                 for (int i = -rad; i <= rad; i++) for (int j = -rad; j <= rad; j++)
                     if (i * i + j * j <= rad * rad + 1 && Inner(x + i, y + j) && !fixd[x + i, y + j]) rock[x + i, y + j] = false;
             }
-            // the crumbs: small pockets of floor on their own turn to rock, small lumps of rock to floor
-            foreach (var part in Parts(false)) if (part.Count < 14 && !HasFixed(part)) foreach (var p in part) rock[p.x, p.y] = true;
-            foreach (var part in Parts(true)) if (part.Count < 5 && !HasFixed(part)) foreach (var p in part) rock[p.x, p.y] = false;
-
-            // every part joined to the one with the way in: the shortest way through the rock to the nearest other part
-            var prev = new int[W, H];
-            for (int guard = 0; guard < 80; guard++)
+            void Brush(int x, int y)                                                           // the game's DrawCircle(r 1): a cross
             {
-                var parts = Parts(false);
-                if (parts.Count <= 1) break;
-                int main = lab[gx, 0];
-                if (main < 0) return null;
-                for (int x = 0; x < W; x++) for (int y = 0; y < H; y++) prev[x, y] = -2;
-                var q = new Queue<Vector2Int>();
-                foreach (var p in parts[main]) { prev[p.x, p.y] = -1; q.Enqueue(p); }
-                Vector2Int? found = null;
-                while (q.Count > 0 && found == null)
+                foreach (var d in new[] { Vector2Int.zero, Vector2Int.up, Vector2Int.down, Vector2Int.left, Vector2Int.right })
+                    if (Inner(x + d.x, y + d.y) && !fixd[x + d.x, y + d.y]) rock[x + d.x, y + d.y] = false;
+            }
+            List<Vector2Int> Line(Vector2Int a, Vector2Int b)                                  // the game's GetLine
+            {
+                var l2 = new List<Vector2Int>();
+                int x = a.x, y = a.y, dx = b.x - a.x, dy = b.y - a.y;
+                bool inv = false; int step = System.Math.Sign(dx), gstep = System.Math.Sign(dy), lo = System.Math.Abs(dx), hi = System.Math.Abs(dy);
+                if (lo < hi) { inv = true; (lo, hi) = (hi, lo); (step, gstep) = (gstep, step); }
+                int acc = lo / 2;
+                for (int i = 0; i < lo; i++)
                 {
-                    var p = q.Dequeue();
-                    foreach (var d in Dirs)
-                    {
-                        int qx = p.x + d.x, qy = p.y + d.y;
-                        if (!Inner(qx, qy) || prev[qx, qy] != -2 || (fixd[qx, qy] && rock[qx, qy])) continue;
-                        prev[qx, qy] = p.x * H + p.y;
-                        if (!rock[qx, qy] && lab[qx, qy] != main) { found = new Vector2Int(qx, qy); break; }
-                        q.Enqueue(new Vector2Int(qx, qy));
-                    }
+                    l2.Add(new Vector2Int(x, y));
+                    if (inv) y += step; else x += step;
+                    acc += hi;
+                    if (acc >= lo) { if (inv) x += gstep; else y += gstep; acc -= lo; }
                 }
-                if (found == null) return null;                                               // a part no tunnel reaches: a spoilt plan
-                for (int i = prev[found.Value.x, found.Value.y]; i >= 0; )
-                {
-                    int x = i / H, y = i % H;
-                    if (lab[x, y] == main) break;
-                    Dig(x, y, 2);
-                    i = prev[x, y];
-                }
+                l2.Add(b);
+                return l2;
             }
 
-            int[,] Dist(int sx0, int sy0)                                                      // steps over the floor from a tile
+            // every part of the floor joined to the one with the anchor (or to the biggest), as the game's
+            // ConnectAllRooms does: the nearest tile of another part, and a straight passage to it; where hewn rock
+            // stands in the straight way, the passage goes round it
+            var prev = new int[W, H]; var orig = new int[W, H];
+            bool JoinAll(Vector2Int? anchor)
+            {
+                for (int guard = 0; guard < 80; guard++)
+                {
+                    var parts = Parts(false);
+                    if (parts.Count <= 1) return true;
+                    int main = anchor.HasValue ? lab[anchor.Value.x, anchor.Value.y] : 0;
+                    if (!anchor.HasValue) for (int i = 1; i < parts.Count; i++) if (parts[i].Count > parts[main].Count) main = i;
+                    if (main < 0) return false;
+                    for (int x = 0; x < W; x++) for (int y = 0; y < H; y++) prev[x, y] = -2;
+                    var q = new Queue<Vector2Int>();
+                    foreach (var p in parts[main]) { prev[p.x, p.y] = -1; orig[p.x, p.y] = p.x * H + p.y; q.Enqueue(p); }
+                    Vector2Int? found = null;
+                    while (q.Count > 0 && found == null)
+                    {
+                        var p = q.Dequeue();
+                        foreach (var d in Dirs)
+                        {
+                            int qx = p.x + d.x, qy = p.y + d.y;
+                            if (!Inner(qx, qy) || prev[qx, qy] != -2 || (fixd[qx, qy] && rock[qx, qy])) continue;
+                            prev[qx, qy] = p.x * H + p.y; orig[qx, qy] = orig[p.x, p.y];
+                            if (!rock[qx, qy] && lab[qx, qy] != main) { found = new Vector2Int(qx, qy); break; }
+                            q.Enqueue(new Vector2Int(qx, qy));
+                        }
+                    }
+                    if (found == null) return false;                                          // a part no passage reaches
+                    var f = found.Value; var from = new Vector2Int(orig[f.x, f.y] / H, orig[f.x, f.y] % H);
+                    var straight = Line(from, f);
+                    if (straight.All(p => !(fixd[p.x, p.y] && rock[p.x, p.y]))) foreach (var p in straight) Brush(p.x, p.y);
+                    else for (int i = prev[f.x, f.y]; i >= 0; i = prev[i / H, i % H]) { Brush(i / H, i % H); if (lab[i / H, i % H] == main) break; }
+                }
+                return false;
+            }
+
+            // ---------------------------------------------------------------- 1. the cracks
+            int lot = 0;
+            for (; ; lot++)
+            {
+                if (lot >= 40) return null;
+                for (int x = 0; x < W; x++) for (int y = 0; y < H; y++) { fixd[x, y] = false; rock[x, y] = true; }
+                int fill = N(KFill0, KFill1);
+                for (int x = 1; x < W - 1; x++) for (int y = 1; y < H - 1; y++) rock[x, y] = Rn.Next(100) < fill;
+                for (int x = 1; x < W - 1; x++) for (int y = 1; y < H - 1; y++)                // once, in place, as the game
+                {
+                    int c = 0;
+                    for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) if ((dx != 0 || dy != 0) && rock[x + dx, y + dy]) c++;
+                    if (c > 4) rock[x, y] = true; else if (c < 4) rock[x, y] = false;
+                }
+                foreach (var part in Parts(false)) if (part.Count < 8) foreach (var p in part) rock[p.x, p.y] = true;   // the crumbs
+                if (!JoinAll(null)) continue;
+                // cracks, not a broad cave: not too much floor, little of it broad
+                int floorN = 0, broadN = 0; var broad = new bool[W, H];
+                for (int x = 1; x + 6 <= W - 1; x++) for (int y = 1; y + 6 <= H - 1; y++)
+                {
+                    bool all = true;
+                    for (int i = 0; i < 6 && all; i++) for (int j = 0; j < 6 && all; j++) if (rock[x + i, y + j]) all = false;
+                    if (all) for (int i = 0; i < 6; i++) for (int j = 0; j < 6; j++) broad[x + i, y + j] = true;
+                }
+                for (int x = 1; x < W - 1; x++) for (int y = 1; y < H - 1; y++) if (!rock[x, y]) { floorN++; if (broad[x, y]) broadN++; }
+                if (floorN * 100 > KFloorMax * (W - 2) * (H - 2) || broadN * 100 > KBroadMax * floorN) continue;
+                // and spread over the whole ground, not all in one corner of it
+                var quarter = new int[4];
+                for (int x = 1; x < W - 1; x++) for (int y = 1; y < H - 1; y++) if (!rock[x, y]) quarter[(x < W / 2 ? 0 : 1) + (y < H / 2 ? 0 : 2)]++;
+                if (quarter.Min() * 400 < KBalance * floorN) continue;
+                break;
+            }
+            Lots += lot + 1;
+
+            // ---------------------------------------------------------------- 2. the rooms hewn on the cracks
+            Vector2Int P(RectInt r, char s, int at, int d, int k) =>
+                s == 'w' ? new Vector2Int(r.xMin - d, r.yMin + at + k) : s == 'e' ? new Vector2Int(r.xMax - 1 + d, r.yMin + at + k)
+              : s == 'n' ? new Vector2Int(r.xMin + at + k, r.yMax - 1 + d) : new Vector2Int(r.xMin + at + k, r.yMin - d);
+            int Wall(RectInt r, char s) => s == 'w' || s == 'e' ? r.height : r.width;
+            // where the cracks come up to a room's wall (just beyond its two tiles of rock): a doorway in the middle of
+            // each stretch, the longest stretches first
+            List<(char s, int at, int cw, int len)> Openings(RectInt r, string sides)
+            {
+                var o = new List<(char, int, int, int)>();
+                foreach (char s in sides)
+                {
+                    int wl = Wall(r, s);
+                    for (int a = 1; a < wl - 1; )
+                    {
+                        var p = P(r, s, a, 3, 0);
+                        if (!In(p.x, p.y) || rock[p.x, p.y] || fixd[p.x, p.y]) { a++; continue; }
+                        int b = a;
+                        while (b + 1 < wl - 1) { var p2 = P(r, s, b + 1, 3, 0); if (!In(p2.x, p2.y) || rock[p2.x, p2.y] || fixd[p2.x, p2.y]) break; b++; }
+                        int len = b - a + 1, cw = len >= 4 && Rn.Next(3) == 0 ? 3 : 2;
+                        int at = Mathf.Clamp((a + b + 1) / 2 - cw / 2, 1, wl - 1 - cw);
+                        if (at >= 1) o.Add((s, at, cw, len));
+                        a = b + 1;
+                    }
+                }
+                return o.OrderByDescending(t => t.Item4).ToList();
+            }
+            // the room cut in the rock, two tiles of rock round it, its doorways through that rock out to the cracks
+            void Hew(RectInt r, List<(char s, int at, int cw, int len)> doors)
+            {
+                Fix(Grow(r, 2), true); Fix(r, false);
+                foreach (var (s, at, cw, _) in doors)
+                {
+                    for (int d = 1; d <= 2; d++)
+                        for (int k = -1; k <= cw; k++)
+                        {
+                            var p = P(r, s, at, d, k);
+                            if (!In(p.x, p.y)) continue;
+                            fixd[p.x, p.y] = true; rock[p.x, p.y] = k < 0 || k == cw;
+                        }
+                    for (int k = 0; k < cw; k++) { var p = P(r, s, at, 3, k); if (Inner(p.x, p.y) && !fixd[p.x, p.y]) rock[p.x, p.y] = false; }
+                }
+            }
+            // no two doorways of one room side by side
+            List<(char s, int at, int cw, int len)> Spread(List<(char s, int at, int cw, int len)> o, int most)
+            {
+                var got = new List<(char s, int at, int cw, int len)>();
+                foreach (var t in o)
+                    if (got.Count < most && !got.Any(g => g.s == t.s && Mathf.Abs(g.at - t.at) < 5)) got.Add(t);
+                return got;
+            }
+            int CrackIn(RectInt r) { int n = 0; for (int x = r.xMin; x < r.xMax; x++) for (int y = r.yMin; y < r.yMax; y++) if (In(x, y) && !rock[x, y]) n++; return n; }
+
+            // the great hall, the heart of the cult, in the middle; never a doorway behind the altar
+            int hw = Odd(11, 15), hh = N(11, 13);
+            RectInt hall = default; List<(char s, int at, int cw, int len)> hallDoors = null; float hallScore = float.MinValue;
+            for (int k = 0; k < 60; k++)
+            {
+                int cx = W / 2 + N(-5, 5), cy = H / 2 + N(-4, 3);
+                var c = R(cx - hw / 2, cy - hh / 2, hw, hh);
+                if (c.yMin - 2 < 7 || c.yMax + 2 > H - 2 || c.xMin - 2 < 2 || c.xMax + 2 > W - 2) continue;
+                var o = Spread(Openings(c, "swe"), 3);
+                if (o.Count < 2) continue;
+                float sc = o.Count * 12 + CrackIn(c) - (Mathf.Abs(cx - W / 2f) + Mathf.Abs(cy - H / 2f)) * 2 + (float)Rn.NextDouble() * 6;
+                if (sc > hallScore) { hallScore = sc; hall = c; hallDoors = o; }
+            }
+            if (hallDoors == null) return null;
+            int gx = hall.xMin + hw / 2;
+            var l = new Layout { Name = "Пещеры", W = W, H = H, GateX = gx };
+            Hew(hall, hallDoors);
+            l.Rects.Add(hall); l.HallRect = hall; l.Circle = new Vector2(gx, hall.yMin + hh / 2); l.Top = hall.yMax - 1;
+            // the way in at the south edge; a passage from it to the nearest crack (below, in the joining)
+            var mouth = R(gx - 1, 0, 3, 3);
+            Fix(R(gx - 3, 0, 7, 3), true); Fix(mouth, false);
+            l.Entry = mouth;
+
+            // the ends of the cracks: the side rooms are hewn there by choice (the farthest tiles round about from the hall)
+            var ends = new List<Vector2Int>();
             {
                 var ds = new int[W, H]; for (int x = 0; x < W; x++) for (int y = 0; y < H; y++) ds[x, y] = -1;
-                var q = new Queue<Vector2Int>(); ds[sx0, sy0] = 0; q.Enqueue(new Vector2Int(sx0, sy0));
+                var q = new Queue<Vector2Int>(); var h0 = new Vector2Int(gx, hall.yMin);
+                ds[h0.x, h0.y] = 0; q.Enqueue(h0);
                 while (q.Count > 0)
                 {
                     var p = q.Dequeue();
                     foreach (var d in Dirs) { int qx = p.x + d.x, qy = p.y + d.y; if (In(qx, qy) && !rock[qx, qy] && ds[qx, qy] < 0) { ds[qx, qy] = ds[p.x, p.y] + 1; q.Enqueue(new Vector2Int(qx, qy)); } }
                 }
-                return ds;
-            }
-            // the ways round: where the cave comes to an end and more of it lies close behind the rock, but far on foot,
-            // a tunnel joins them (the farthest ends first)
-            void Loops()
-            {
-                var tried = new HashSet<Vector2Int>();
-                for (int made = 0, g = 0; made < 7 && g < 24; g++)
+                for (int x = 1; x < W - 1; x++) for (int y = 1; y < H - 1; y++)
                 {
-                    var ds = Dist(gx, 0);
-                    Vector2Int? end = null; int far = 12;
-                    for (int x = 1; x < W - 1; x++) for (int y = 1; y < H - 1; y++)
-                    {
-                        if (rock[x, y] || fixd[x, y] || ds[x, y] <= far) continue;
-                        bool top = true;
-                        for (int i = -2; i <= 2 && top; i++) for (int j = -2; j <= 2 && top; j++) if (In(x + i, y + j) && !rock[x + i, y + j] && ds[x + i, y + j] > ds[x, y]) top = false;
-                        if (!top || tried.Any(t => Mathf.Abs(t.x - x) + Mathf.Abs(t.y - y) < 5)) continue;
-                        far = ds[x, y]; end = new Vector2Int(x, y);
-                    }
-                    if (end == null) break;
-                    var e = end.Value; tried.Add(e);
-                    var near = Dist(e.x, e.y);
-                    // through the rock only, up to 9 tiles of it
-                    for (int x = 0; x < W; x++) for (int y = 0; y < H; y++) prev[x, y] = -2;
-                    var depth = new int[W, H]; var q = new Queue<Vector2Int>();
-                    for (int x = e.x - 3; x <= e.x + 3; x++) for (int y = e.y - 3; y <= e.y + 3; y++)
-                        if (In(x, y) && !rock[x, y] && !fixd[x, y] && near[x, y] >= 0 && near[x, y] <= 4) { prev[x, y] = -1; q.Enqueue(new Vector2Int(x, y)); }
-                    Vector2Int? hit = null;
-                    while (q.Count > 0 && hit == null)
-                    {
-                        var p = q.Dequeue(); if (depth[p.x, p.y] > 9) break;
-                        foreach (var d in Dirs)
-                        {
-                            int qx = p.x + d.x, qy = p.y + d.y;
-                            if (!Inner(qx, qy) || prev[qx, qy] != -2 || fixd[qx, qy]) continue;
-                            if (!rock[qx, qy]) { if (near[qx, qy] >= 20 && depth[p.x, p.y] > 0) { prev[qx, qy] = p.x * H + p.y; hit = new Vector2Int(qx, qy); break; } continue; }
-                            prev[qx, qy] = p.x * H + p.y; depth[qx, qy] = depth[p.x, p.y] + 1; q.Enqueue(new Vector2Int(qx, qy));
-                        }
-                    }
-                    if (hit == null) continue;
-                    for (int i = prev[hit.Value.x, hit.Value.y]; i >= 0; i = prev[i / H, i % H]) if (rock[i / H, i % H]) Dig(i / H, i % H, 1);
-                    made++;
+                    if (rock[x, y] || fixd[x, y] || ds[x, y] < 6) continue;
+                    bool top = true;
+                    for (int i = -3; i <= 3 && top; i++) for (int j = -3; j <= 3 && top; j++) if (In(x + i, y + j) && ds[x + i, y + j] > ds[x, y]) top = false;
+                    if (top) ends.Add(new Vector2Int(x, y));
                 }
             }
-            Loops();
 
-            // islands: a lump of rock in the middle of every great empty stretch of the cave
-            int isles = 0;
-            for (int k = 0; k < 400 && isles < 5; k++)
+            int want = N(5, 7);
+            for (int tries = 0; tries < 80 && l.Side.Count < want; tries++)
             {
-                int x = N(4, W - 8), y = N(5, H - 8), iw = N(2, 4), ih = N(2, 4); bool open = true;
-                for (int i = -3; i < iw + 3 && open; i++) for (int j = -3; j < ih + 3 && open; j++)
-                    if (!Inner(x + i, y + j) || fixd[x + i, y + j] || rock[x + i, y + j]) open = false;
-                if (!open || (Mathf.Abs(x - gx) < 4 && y < 9)) continue;
-                int cut = iw * ih > 4 ? Rn.Next(5) : 4;
-                for (int i = 0; i < iw; i++) for (int j = 0; j < ih; j++)
-                    if (!(cut == 0 && i == 0 && j == 0 || cut == 1 && i == iw - 1 && j == 0 || cut == 2 && i == 0 && j == ih - 1 || cut == 3 && i == iw - 1 && j == ih - 1)) rock[x + i, y + j] = true;
-                isles++;
+                bool big = Rn.Next(4) == 0;
+                int rw = big ? N(8, 10) : N(5, 8), rh = big ? N(7, 9) : N(5, 8);
+                if (Mathf.Max(rw, rh) > Mathf.Min(rw, rh) * 3 / 2 + 1) continue;
+                RectInt? best = null; float score = float.MinValue; List<(char s, int at, int cw, int len)> bestDoors = null;
+                for (int k = 0; k < 30; k++)
+                {
+                    var c = R(N(3, W - 3 - rw), N(5, H - 3 - rh), rw, rh);
+                    if (!Untouched(Grow(c, 1)) || !Clear(Grow(c, 3))) continue;
+                    int inside = CrackIn(c);
+                    if (inside < 3) continue;                                                // it stands on a crack
+                    var o = Spread(Openings(c, "nsew"), 2);
+                    if (o.Count == 0) continue;
+                    int tips = ends.Count(e => Grow(c, 1).Contains(e));
+                    float sc = inside + 10 * Mathf.Min(tips, 1) + 4 * o.Count + (float)Rn.NextDouble() * 8;
+                    if (sc > score) { score = sc; best = c; bestDoors = o; }
+                }
+                if (best == null) continue;
+                Hew(best.Value, bestDoors);
+                l.Side.Add(best.Value); l.Rects.Add(best.Value);
             }
+            if (l.Side.Count < 4) return null;
 
-            // no narrow ways: where the cave is less than three tiles wide it is dug wider
+            // ---------------------------------------------------------------- 3. all of it joined, tidied
+            // the rooms cut some cracks in two: joined again from the way in, the game's way
+            if (!JoinAll(new Vector2Int(gx, 0))) return null;
+
+            // no ways too narrow for the big ones (the general): where a crack is less than three tiles wide it is dug wider
             for (int it = 0; it < 3; it++)
             {
                 var thin = new List<Vector2Int>();
@@ -314,7 +328,7 @@ namespace OccultSanctum
                 if (!changed) break;
             }
 
-            // what is left cut off: cave crumbs to rock; a hewn part cut off spoils the plan
+            // what is left cut off: crumbs of crack to rock; a hewn part cut off spoils the plan
             {
                 var parts = Parts(false); int main = lab[gx, 0];
                 if (main < 0) return null;
@@ -336,10 +350,12 @@ namespace OccultSanctum
                 l.CaveMask[x, y] = !rock[x, y] && !hewn;
                 if (l.CaveMask[x, y]) caveN++;
             }
-            if (caveN < 260) return null;                                                     // (too little cave left between the rooms)
+            if (caveN < 200) return null;                                                     // (too little crack left between the rooms)
             l.Name = "Пещеры (" + l.Side.Count + " комнат)";
             return l;
         }
+        /// for the layout check outside the game: how many lots of cracks were thrown in all
+        public static int Lots;
 
         static readonly Vector2Int[] Dirs = { new Vector2Int(0, 1), new Vector2Int(0, -1), new Vector2Int(-1, 0), new Vector2Int(1, 0) };
 

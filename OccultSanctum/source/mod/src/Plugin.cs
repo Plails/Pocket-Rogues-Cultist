@@ -10,13 +10,13 @@ using UnityEngine;
 
 namespace OccultSanctum
 {
-    [BepInPlugin("custom.pocketrogues.occultsanctum", "Occult Sanctum - a cultist sub-location of the Void Crypt", "0.45.1")]
+    [BepInPlugin("custom.pocketrogues.occultsanctum", "Occult Sanctum - a cultist sub-location of the Void Crypt", "0.46.0")]
     public class SanctumPlugin : BaseUnityPlugin
     {
         public static ManualLogSource Log;
         public static string Dir;
         public static ConfigEntry<bool> CfgEnabled;
-        public static ConfigEntry<int> CfgChance, CfgFloorFrom, CfgFloorTo, CfgSecretChance, CfgCaveChance, CfgMobs;
+        public static ConfigEntry<int> CfgChance, CfgFloorFrom, CfgFloorTo, CfgSecretChance, CfgMobs;
         public static ConfigEntry<float> CfgGateMult;
 
         private void Awake()
@@ -29,7 +29,6 @@ namespace OccultSanctum
             CfgFloorFrom = Config.Bind("General", "FloorFrom", 1, "From this floor of the Void Crypt / Catacombs (с какого этажа Крипты Пустоты / Катакомб)");
             CfgFloorTo = Config.Bind("General", "FloorTo", 999, "Up to this floor (по какой этаж)");
             CfgSecretChance = Config.Bind("General", "SecretRoomChancePercent", 25, "Chance of a secret room behind a breakable wall, % (шанс секретной комнаты за ломаемой стеной, %)");
-            CfgCaveChance = Config.Bind("General", "CaveChancePercent", 80, "Chance that the sanctum is cut in caves: the hall and the side rooms hewn square, caves between them, made like the game's own caves, % (шанс, что святилище будет в пещерах: зал и комнаты ровные, между ними пещеры, как в игре, %)");
             CfgMobs = Config.Bind("General", "EnemiesPercent", 100, "How many enemies: 100 = as many as in the game's tomb on this floor (сколько врагов: 100 = столько же, сколько в склепе игры на этом этаже)");
             new Harmony("custom.pocketrogues.occultsanctum").PatchAll();
             var go = new GameObject("SanctumDirector");
