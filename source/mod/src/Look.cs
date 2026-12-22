@@ -38,7 +38,7 @@ namespace FlagellantMod
                     case "Body_Armor": parts[sr] = "torso"; break;
                     case "UpperArm_R": case "UpperArm_L": parts[sr] = "upperArm"; break;
                     case "Arm_R": case "Arm_L": parts[sr] = "forearm"; break;
-                    case "Hand_R": parts[sr] = "hand"; break;
+                    case "Hand_R": parts[sr] = "hand_grip"; break;     // (2.7.9) the hand that holds the whip, as the hunter's on his crossbow
                     case "Hand_L": parts[sr] = "hand_blood"; break;
                     case "Leg_R": case "Leg_L": parts[sr] = "leg"; break;
                 }

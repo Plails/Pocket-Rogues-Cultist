@@ -90,6 +90,7 @@ namespace FlagellantMod
     [HarmonyPatch]
     internal static class NoAchievementPatch
     {
+        static bool logged;
         static IEnumerable<MethodBase> TargetMethods()
         {
             var t = AccessTools.TypeByName("SteamStatsAndAchievements");
@@ -100,7 +101,7 @@ namespace FlagellantMod
         static bool Prefix()
         {
             if (!Fair.MartyrHero) return true;
-            FlagellantPlugin.Log.LogInfo("Martyr: Steam achievement skipped (modded class)");
+            if (!logged) { logged = true; FlagellantPlugin.Log.LogInfo("Martyr: Steam achievements skipped (modded class)"); }   // (2.7.7) once, not every call
             return false;
         }
     }

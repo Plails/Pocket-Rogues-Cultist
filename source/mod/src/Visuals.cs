@@ -26,7 +26,8 @@ namespace FlagellantMod
                     crackLooked = true;
                     // a whip sound of the game, if it has one; else a crack made here: a sharp burst of noise, gone in 70 ms
                     foreach (var c in Resources.FindObjectsOfTypeAll<AudioClip>())
-                        if (c != null && (c.name.IndexOf("whip", System.StringComparison.OrdinalIgnoreCase) >= 0 || c.name.IndexOf("lash", System.StringComparison.OrdinalIgnoreCase) >= 0)) { crackClip = c; break; }
+                        // (2.7.5) only a real whip sound: "lash" also matched the game's "Water Splash 1" - the crack was a splash
+                        if (c != null && c.name.IndexOf("whip", System.StringComparison.OrdinalIgnoreCase) >= 0) { crackClip = c; break; }
                     if (crackClip == null)
                     {
                         int rate = 44100, n = (int)(rate * 0.07f);
@@ -91,28 +92,38 @@ namespace FlagellantMod
         public static Vector2 WhipHand(Character ch)
         {
             Vector2 hand = (Vector2)ch.transform.position + (Vector2)ch.transform.right * 0.15f;
-            try { if (ch.RightHandSprite != null) hand = ch.RightHandSprite.transform.position; } catch { }
+            // (2.7.9) the middle of the fist, not the game's holding point at its side
+            try { if (ch.RightHandSprite != null) hand = ch.RightHandSprite.transform.TransformPoint(1.28f / 42f, -0.46f / 42f, 0f); } catch { }
             return hand;
         }
 
-        /// ONE whip for both blows: it shoots out of the hand with the attack, cracks forward, then lashes back;
-        /// returns when its tip cracks (x = first blow, y = second) so the hits land exactly on the cracks
-        public static Vector2 LashWhip(Character ch, float reach)
+        /// (2.7.5, the user: "the two whip attacks - a normal hitbox, a normal animation, like the whip in my video")
+        /// Poison Lash: ONE whip, a ROPE, ONE smooth swing (2.7.6, the user: two blows jerked). It comes out of his hand
+        /// wound up behind his right shoulder, sweeps round his right side across the front and cracks ahead on the left;
+        /// the arm follows through and the lash is drawn in - no lash back. Every piece
+        /// of the rope is pulled toward a smooth swing that reaches the tip a little later than the hand; the pull is
+        /// strong at the hand and weak at the tip, so the tip keeps its speed and whips past - the crack.
+        /// The damage follows the rope: an enemy is hit (once) when a MOVING part of the outer lash passes
+        /// through its body. The times follow his attack speed, like the game's own blows.
+        public static FxWhip LashWhip(Character ch, Controller src, float reach, System.Action<Creature, int> onHit, System.Action<int, Vector2> onCrack, System.Action<Vector2> onThing = null)
         {
-            var style = WhipStyle(ch);
-            var kind = Kind(style);
-            var seg = Art.Get("whip", style + "_seg", 42f);
-            float D = TipDelay(kind);
-            var times = new Vector2(kind.s1 + D, kind.s1 + kind.s2 + D);
-            if (ch == null) return times;
+            if (ch == null) return null;
             var go = new GameObject("Flagellant_whip");
             var w = go.AddComponent<FxWhip>();
-            w.hero = ch; w.style = style; w.reach = reach; w.dir = 1f;
-            return times;
+            w.hero = ch; w.src = src; w.style = WhipStyle(ch); w.reach = reach; w.onHit = onHit; w.onCrack = onCrack; w.onThing = onThing;
+            return w;
         }
 
         /// how far the lash reaches (the hits of Poison Lash go as far as the whip does)
         public static float WhipLength(Character ch, float reach) => reach * Kind(WhipStyle(ch)).len;
+
+        /// seconds of a swing per second of the game: his attack speed, as the game speeds up its own blows
+        public static float SwingScale(Character ch)
+        {
+            float s = 1f;
+            try { if (ch != null) s = ch.AttackSpeed(); } catch { }                    // the hero's attack speed, as his stats show it
+            return 1f / Mathf.Clamp(s, 0.7f, 1.8f);
+        }
 
         /// how each weapon's lash moves and looks: length, the strike (s1) and the lash back (s2), how much the tip
         /// lags behind (the snap), tails, trail colour and width
@@ -152,173 +163,301 @@ namespace FlagellantMod
             }
         }
 
-        /// The lash as in the user's reference (a game whip): it shoots out of the hand together with the attack and
-        /// cracks forward almost at once, a wave runs along it so it bends like a living whip, it lashes back for the
-        /// second blow, every crack flashes and throws sparks, then it is drawn back in. A bright line follows the tip.
+        static float EaseOut3(float x) { x = Mathf.Clamp01(x); return 1f - (1f - x) * (1f - x) * (1f - x); }
+        static float EaseInOut3(float x) { x = Mathf.Clamp01(x); return x < 0.5f ? 4f * x * x * x : 1f - Mathf.Pow(-2f * x + 2f, 3f) / 2f; }
+
+        /// one lash of rope: its points now and a moment ago (Verlet), and the pictures drawn along it
+        class Rope
+        {
+            public Vector2[] p, q, aim; public SpriteRenderer[] segs; public SpriteRenderer tip; public float off, len;
+            public float SegLen => len / (p.Length - 1);
+            public float Speed(int i, float dt) => (p[i] - q[i]).magnitude / dt;
+
+            /// one step: the points fly on (a little damped), each is pulled to its place in the swing (hard at the
+            /// hand, soft at the tip), then the links are kept at their length (the hand end does not give)
+            public void Step(float k0, float kTip, float damp, float segLen)
+            {
+                int n = p.Length;
+                for (int i = 1; i < n; i++) { var c = p[i]; p[i] = c + (c - q[i]) * damp; q[i] = c; }
+                q[0] = p[0]; p[0] = aim[0];
+                for (int i = 1; i < n; i++)
+                {
+                    float f = i / (float)(n - 1), k = kTip + (k0 - kTip) * (1f - f) * (1f - f);
+                    p[i] += (aim[i] - p[i]) * k;
+                }
+                for (int it = 0; it < 12; it++)
+                    for (int i = 0; i < n - 1; i++)
+                    {
+                        Vector2 d = p[i + 1] - p[i]; float dist = d.magnitude;
+                        if (dist < 1e-5f) continue;
+                        Vector2 fix = d * ((dist - segLen) / dist);
+                        if (i == 0) p[1] -= fix;
+                        else { p[i] += fix * 0.5f; p[i + 1] -= fix * 0.5f; }
+                    }
+            }
+
+            /// the pictures: a link between every two points (thinner toward the tip), the tip at the end
+            public void Draw(float alpha, float spriteLen)
+            {
+                int n = p.Length;
+                for (int i = 0; i < n - 1; i++)
+                {
+                    var s = segs[i]; Vector2 a = p[i], b = p[i + 1], d = b - a;
+                    float f = i / (float)(n - 1);
+                    s.transform.position = new Vector3((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, 0f);
+                    s.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
+                    s.transform.localScale = new Vector3(Mathf.Max(0.2f, d.magnitude / spriteLen * 1.3f), Mathf.Lerp(1f, 0.5f, f), 1f);
+                    s.color = new Color(1f, 1f, 1f, alpha);
+                }
+                if (tip != null)
+                {
+                    Vector2 d = p[n - 1] - p[n - 2];
+                    tip.transform.position = new Vector3(p[n - 1].x, p[n - 1].y, 0f);
+                    tip.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
+                    tip.color = new Color(1f, 1f, 1f, alpha);
+                }
+            }
+        }
+
+        static SpriteRenderer[] RopePieces(Transform parent, Sprite seg, int n, SpriteRenderer heroSr)
+        {
+            var r = new SpriteRenderer[n];
+            for (int i = 0; i < n; i++) r[i] = LashPiece(parent, seg, heroSr, 31);
+            return r;
+        }
+
+        /// (2.7.8) the handle in the fist while the lash is out: it turns with the swing and the lash comes out of its end
+        /// (the folded whip is hidden meanwhile, HandsLook)
+        public const float HandLen = 0.2f;
+        static SpriteRenderer HandlePiece(Transform parent, string style, Character hero, SpriteRenderer heroSr)
+        {
+            var sp = Art.Get("whip", style + "_grip", 42f) ?? Art.Get("whip", "leather_grip", 42f);
+            if (sp == null) return null;
+            var r = LashPiece(parent, sp, heroSr, 33);
+            // (2.7.9) under the fist, as every weapon of the game: the hand lies over the handle
+            try { if (hero != null && hero.RightHandSprite != null) { r.sortingLayerID = hero.RightHandSprite.sortingLayerID; r.sortingOrder = hero.RightHandSprite.sortingOrder + 1; } } catch { }
+            return r;
+        }
+        static void PlaceHandle(SpriteRenderer h, Vector2 hand, float deg)
+        {
+            if (h == null) return;
+            float a = deg * Mathf.Deg2Rad, half = h.sprite != null ? h.sprite.rect.width / 84f : 0.15f;
+            Vector2 c = hand + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * (HandLen - half + 0.02f);      // its end = the root of the lash
+            h.transform.position = new Vector3(c.x, c.y, 0f);
+            h.transform.rotation = Quaternion.Euler(0f, 0f, deg);
+            h.color = Color.white;
+        }
+
         public class FxWhip : MonoBehaviour
         {
-            public Character hero; public string style = "leather"; public float reach = 1.6f, dir = 1f;
-            // the swing starts on his right side and goes across to the left (the strike), then lashes back to the right
-            const float FromAng = -75f, ToAng = 35f, BackAng = -40f, Retract = 0.16f, WaveAmp = 10f, WaveHz = 4.5f;
-            const float Overshoot = 1.7f, BendPow = 1.4f;
-            const float ArmPart = 0.35f;                 // how much of the lash (from the fist) lies along the arm before it bends
-            WhipKind kind;
-            readonly System.Collections.Generic.List<(SpriteRenderer[] segs, SpriteRenderer tip, float angOff, float len)> lashes = new System.Collections.Generic.List<(SpriteRenderer[], SpriteRenderer, float, float)>();
-            float t; int cracked; float done;
-            SpriteRenderer heroSr, held; static int hiding;
+            public Character hero; public Controller src; public string style = "leather"; public float reach = 1.6f;
+            public System.Action<Creature, int> onHit; public System.Action<int, Vector2> onCrack; public System.Action<Vector2> onThing;
+            /// the handle's swing, degrees from where he faces (his right side is negative): wound up behind the right
+            /// shoulder (-160), one sweep round his right side across the front (+35), the arm following through (+55)
+            static readonly float[] KeyT = { 0f, 0.13f, 0.26f };
+            static readonly float[] KeyA = { -160f, 35f, 55f };
+            public const float Tau = 0.06f, Bend = 1.3f, RetractAt = 0.2f, Retract = 0.12f;
+            const float Dt = 1f / 600f, HitSpeed = 2.5f, FrontAngle = 110f;   // (2.7.6) the slow follow-through hits too
+            WhipKind kind; float scale = 1f, t, acc, spriteLen = 0.19f;
+            readonly System.Collections.Generic.List<Rope> ropes = new System.Collections.Generic.List<Rope>();
+            readonly System.Collections.Generic.HashSet<Creature> struck = new System.Collections.Generic.HashSet<Creature>();
+            bool cracked;
+            System.Collections.Generic.List<Creature> near = new System.Collections.Generic.List<Creature>();
+            // (2.7.7) chests, barrels, levers, breakable walls in reach: the rope breaks them as it passes, like enemies
+            readonly System.Collections.Generic.List<Collider2D> things = new System.Collections.Generic.List<Collider2D>();
+            readonly System.Collections.Generic.HashSet<Collider2D> thingsHit = new System.Collections.Generic.HashSet<Collider2D>();
+            SpriteRenderer heroSr, grip; bool started;
+
+            static float HandleAng(float u)
+            {
+                if (u <= KeyT[0]) return KeyA[0];
+                for (int i = 0; i < KeyT.Length - 1; i++)
+                    if (u <= KeyT[i + 1]) return Mathf.Lerp(KeyA[i], KeyA[i + 1], EaseInOut3((u - KeyT[i]) / (KeyT[i + 1] - KeyT[i])));
+                return KeyA[KeyA.Length - 1];
+            }
 
             void Start()
             {
                 kind = Kind(style);
                 var seg = Art.Get("whip", style + "_seg", 42f);
-                var tip = Art.Get("whip", style + "_tip", 42f);
+                var tipS = Art.Get("whip", style + "_tip", 42f);
                 if (seg == null || hero == null) { Destroy(gameObject); return; }
+                scale = SwingScale(hero);
+                spriteLen = Mathf.Max(0.05f, seg.rect.width / 42f);
                 Out++; counted = true;
                 try { heroSr = hero.heroSprite; } catch { }
-                // the flail in his hand turns into the lash: it is hidden while the lash is out
-                held = null; Lashing++; lashed = true; LastLash = Time.time;                       // (2.6.7) the handle stays in the hand: HandsLook shows it
+                Lashing++; lashed = true; LastLash = Time.time;                       // (2.6.7) the handle stays in the hand: HandsLook shows it
                 int tails = kind.tails;
                 for (int l = 0; l < tails; l++)
                 {
                     float off = tails > 1 ? (l - (tails - 1) / 2f) * kind.spread : 0f;
-                    float len = reach * kind.len * (tails > 1 ? 1f - Mathf.Abs(off) / (kind.spread * tails) * 0.5f : 1f);
-                    int n = Mathf.Clamp(Mathf.RoundToInt(len * 42f / (seg.rect.width - 2f)), 4, 28);
-                    var segs = new SpriteRenderer[n];
-                    for (int i = 0; i < n; i++) segs[i] = Make(seg, 31);
-                    var tp = tip != null ? Make(tip, 32) : null;
-                    lashes.Add((segs, tp, off, len));
+                    float len = Mathf.Max(0.3f, reach * kind.len * (tails > 1 ? 1f - Mathf.Abs(off) / (kind.spread * tails) * 0.5f : 1f) - HandLen);
+                    int n = Mathf.Clamp(Mathf.RoundToInt(len / spriteLen * 1.1f), 10, 30) + 1;
+                    var r = new Rope { off = off, len = len, p = new Vector2[n], q = new Vector2[n], aim = new Vector2[n] };
+                    r.segs = RopePieces(transform, seg, n - 1, heroSr);
+                    r.tip = tipS != null ? LashPiece(transform, tipS, heroSr, 32) : null;
+                    ropes.Add(r);
                 }
-                done = kind.s1 + kind.s2 + TipDelay(kind) + Retract;
-                Update();
-                // the trail is added only once the tip stands at its place (else it draws a line from far away)
-                for (int l = 0; l < lashes.Count; l++)
-                    if (lashes[l].tip != null && (lashes.Count == 1 || l == lashes.Count / 2)) AddTrail(lashes[l].tip.gameObject);
+                foreach (var r in ropes) { Aim(r, 0f); for (int i = 0; i < r.p.Length; i++) { r.p[i] = r.aim[i]; r.q[i] = r.aim[i]; } }
+                grip = HandlePiece(transform, style, hero, heroSr);
+                started = true;
+                Draw();
+                var mid = ropes[ropes.Count / 2];
+                if (mid.tip != null) LashTrail(mid.tip.gameObject, kind, heroSr, 0.05f);
             }
 
-            SpriteRenderer Make(Sprite s, int order)
+            /// where every point of a lash should be at swing time u: from the fist, each piece turned as the handle
+            /// was a moment ago (later the further out), the whip coming out of the hand at the start and drawn in at the end
+            void Aim(Rope r, float u)
             {
-                var g = new GameObject("piece"); g.transform.SetParent(transform, false);
-                var r = g.AddComponent<SpriteRenderer>(); r.sprite = s;
-                if (heroSr != null) { r.sortingLayerID = heroSr.sortingLayerID; r.sortingOrder = heroSr.sortingOrder + order; }
-                if (GameFx.PreviewLayer >= 0) g.layer = GameFx.PreviewLayer;
-                return r;
-            }
-
-            void AddTrail(GameObject g)
-            {
-                try
+                float facing = Mathf.Atan2(hero.transform.right.y, hero.transform.right.x) * Mathf.Rad2Deg;
+                float ha = (facing + HandleAng(u)) * Mathf.Deg2Rad;
+                Vector2 x = WhipHand(hero) + new Vector2(Mathf.Cos(ha), Mathf.Sin(ha)) * HandLen;      // out of the handle's end
+                float grow = 0.35f + 0.65f * EaseOut3(u / 0.05f);
+                float shrink = 1f - 0.85f * EaseInOut3((u - RetractAt) / Retract);
+                int n = r.p.Length; float s = r.SegLen * grow * shrink;
+                for (int i = 0; i < n; i++)
                 {
-                    var tr = g.AddComponent<TrailRenderer>();
-                    tr.time = 0.035f; tr.minVertexDistance = 0.02f; tr.widthMultiplier = kind.trailW;
-                    tr.widthCurve = AnimationCurve.Linear(0f, 1f, 1f, 0f);
-                    var sh = Shader.Find("Sprites/Default");
-                    if (sh != null) tr.material = new Material(sh);
-                    tr.startColor = kind.trail; tr.endColor = new Color(kind.trail.r, kind.trail.g, kind.trail.b, 0f);
-                    if (heroSr != null) { tr.sortingLayerID = heroSr.sortingLayerID; tr.sortingOrder = heroSr.sortingOrder + 30; }
-                    tr.Clear();
+                    r.aim[i] = x;
+                    float f = i / (float)(n - 1);
+                    float a = (facing + r.off + HandleAng(u - Tau * Mathf.Pow(f, Bend))) * Mathf.Deg2Rad;
+                    x += new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * s;
                 }
-                catch { }
             }
-
-            /// the angle of a piece of the lash (f = 0 at the hand, 1 at the tip): every piece makes the same swing, but
-            /// later the further it is from the hand, so the lash bends in an arc behind the handle; the outer pieces
-            /// overshoot and come back, so it curls into an S right before the tip cracks
-            float Ang(float t, float f)
-            {
-                float u = t - TipDelay(kind) * Mathf.Pow(f, BendPow);
-                float o = Overshoot * f;
-                if (u <= kind.s1) return Mathf.LerpUnclamped(FromAng, ToAng, EaseOutBack(u / kind.s1, o));
-                return Mathf.LerpUnclamped(ToAng, BackAng, EaseOutBack((u - kind.s1) / kind.s2, o * 0.8f));
-            }
-
-            static float EaseOutBack(float x, float s) { x = Mathf.Clamp01(x) - 1f; return 1f + (s + 1f) * x * x * x + s * x * x; }
-            static float EaseOut(float x) { x = Mathf.Clamp01(x); return 1f - (1f - x) * (1f - x) * (1f - x); }
-            static float EaseInOut(float x) { x = Mathf.Clamp01(x); return x < 0.5f ? 4f * x * x * x : 1f - Mathf.Pow(-2f * x + 2f, 3f) / 2f; }
 
             void Update()
             {
-                if (hero == null) { Destroy(gameObject); return; }
-                t += Time.deltaTime;
+                if (hero == null || !started) { if (started) Destroy(gameObject); return; }
                 float facing = Mathf.Atan2(hero.transform.right.y, hero.transform.right.x) * Mathf.Rad2Deg;
-                // it comes out of the hand that holds the weapon (and follows it through the attack animation)
-                Vector2 hand = WhipHand(hero);                                                  // the left hand, as it moves
-                // the line of his arm (from his body to the fist): the lash starts as a continuation of the arm and only
-                // further out bends into the swing (the user: "кнут должен быть как продолжение руки")
-                Vector2 arm = hand - (Vector2)hero.transform.position;
-                bool hasArm = arm.sqrMagnitude > 0.0025f;
-                float armA = hasArm ? Mathf.Atan2(arm.y, arm.x) * Mathf.Rad2Deg : 0f;
-                float unroll = 0.3f + 0.7f * EaseOut(t / (kind.s1 * 0.7f));                    // shoots out of the hand
-                // a wave running along the lash, strongest right after each crack, fading out
-                float c1 = kind.s1, c2 = kind.s1 + kind.s2;
-                float wave = WaveAmp * (Mathf.Exp(-Mathf.Max(0f, t - c1) * 9f) * (t >= c1 * 0.5f ? 1f : 0.4f) + (t > c2 ? Mathf.Exp(-(t - c2) * 9f) : 0f));
-                foreach (var (segs, tip, angOff, len) in lashes)
+                Vector2 me = hero.transform.position;
+                // who may be hit this frame: enemies in front of him (not behind his back), in sight
+                near.Clear();
+                try
                 {
-                    int n = segs.Length;
-                    float D = TipDelay(kind);
-                    float arrive = c2 + D;                                                        // the second crack, then it is drawn in
-                    float back = Mathf.Clamp01((t - arrive) / Retract);
-                    float L = len * unroll * (1f - 0.8f * EaseInOut(back)), step = L / n;
-                    float alpha = 1f - back * back;
-                    Vector2 p = hand;
-                    for (int i = 0; i <= n; i++)
+                    foreach (var cr in FLogic.Enemies(hero, me, reach * kind.len + 0.8f))
                     {
-                        float f = i / (float)n;
-                        float a = facing + angOff + dir * (Ang(t, f) + wave * f * Mathf.Sin((f * 1.6f - t * WaveHz) * Mathf.PI * 2f));
-                        if (hasArm)
+                        Vector2 dd = (Vector2)cr.transform.position - me;
+                        if (dd.sqrMagnitude > 0.04f && Mathf.Abs(Mathf.DeltaAngle(facing, Mathf.Atan2(dd.y, dd.x) * Mathf.Rad2Deg)) > FrontAngle) continue;
+                        try { if (src != null && src.ObstacleToTarget(cr.transform.position)) continue; } catch { }
+                        near.Add(cr);
+                    }
+                }
+                catch { }
+                things.Clear();
+                try
+                {
+                    foreach (var col in Physics2D.OverlapCircleAll(WhipHand(hero), reach * kind.len + 0.6f, FLogic.Mask(hero) | FLogic.WallMask(src)))
+                    {
+                        if (thingsHit.Contains(col) || !FLogic.IsThing(col)) continue;
+                        Vector2 dd = (Vector2)col.bounds.center - me;            // not behind his back, like the enemies
+                        if (dd.sqrMagnitude > 0.04f && Mathf.Abs(Mathf.DeltaAngle(facing, Mathf.Atan2(dd.y, dd.x) * Mathf.Rad2Deg)) > FrontAngle) continue;
+                        things.Add(col);
+                    }
+                }
+                catch { }
+                acc += Time.deltaTime;
+                int steps = 0;
+                while (acc >= Dt && steps < 40)
+                {
+                    acc -= Dt; steps++; t += Dt;
+                    float u = t / scale;
+                    foreach (var r in ropes) { Aim(r, u); r.Step(0.5f, 0.02f, 0.997f, r.SegLen * (0.35f + 0.65f * EaseOut3(u / 0.05f)) * (1f - 0.85f * EaseInOut3((u - RetractAt) / Retract))); }
+                    if (u < RetractAt) Touch();
+                    CrackCheck(u, facing);
+                }
+                Draw();
+                if (t / scale >= RetractAt + Retract) Destroy(gameObject);
+            }
+
+            /// a moving part of the outer lash passing through an enemy's body hits it (once)
+            void Touch()
+            {
+                TouchThings();
+                if (near.Count == 0) return;
+                float minSpeed = HitSpeed / scale;
+                foreach (var r in ropes)
+                {
+                    int n = r.p.Length, from = Mathf.Max(1, (int)(n * 0.03f));
+                    for (int k = near.Count - 1; k >= 0; k--)
+                    {
+                        var cr = near[k];
+                        if (cr == null || !cr.alive || struck.Contains(cr)) continue;
+                        Vector2 c = cr.transform.position; float rr = FLogic.BodyRadius(cr) + 0.06f;
+                        for (int i = from; i < n - 1; i++)
                         {
-                            float k = Mathf.Clamp01(f / ArmPart); k = k * k * (3f - 2f * k);  // 0 at the fist .. 1 a third along
-                            a = Mathf.LerpAngle(armA + angOff * 0.3f, a, k);
-                        }
-                        Vector2 d = new Vector2(Mathf.Cos(a * Mathf.Deg2Rad), Mathf.Sin(a * Mathf.Deg2Rad));
-                        if (i < n)
-                        {
-                            var s = segs[i];
-                            s.transform.position = new Vector3(p.x + d.x * step * 0.5f, p.y + d.y * step * 0.5f, 0f);
-                            s.transform.rotation = Quaternion.Euler(0f, 0f, a);
-                            s.transform.localScale = new Vector3(1f, Mathf.Lerp(1f, 0.5f, f), 1f);          // thinner towards the tip
-                            s.color = new Color(1f, 1f, 1f, alpha);
-                            p += d * step;
-                        }
-                        else if (tip != null)
-                        {
-                            tip.transform.position = new Vector3(p.x, p.y, 0f);
-                            tip.transform.rotation = Quaternion.Euler(0f, 0f, a);
-                            tip.color = new Color(1f, 1f, 1f, alpha);
-                            if (angOff == lashes[lashes.Count / 2].angOff && cracked < 2 && t >= (cracked == 0 ? c1 : c2) + D) { cracked++; Crack(p, a); }
+                            if (r.Speed(i, Dt) < minSpeed && r.Speed(i + 1, Dt) < minSpeed) continue;
+                            if (DistToSegment(c, r.p[i], r.p[i + 1]) > rr) continue;
+                            struck.Add(cr);
+                            try { onHit?.Invoke(cr, 0); } catch (System.Exception e) { FlagellantPlugin.Log.LogWarning("Lash hit: " + e.Message); }
+                            break;
                         }
                     }
                 }
-                if (t >= done) Destroy(gameObject);
+            }
+
+            /// (2.7.7) a moving part of the lash crossing a chest's, barrel's... shape: the game's own hit on it (once)
+            void TouchThings()
+            {
+                if (things.Count == 0) return;
+                float minSpeed = HitSpeed / scale;
+                for (int k = things.Count - 1; k >= 0; k--)
+                {
+                    var col = things[k];
+                    if (col == null || thingsHit.Contains(col)) { things.RemoveAt(k); continue; }
+                    var b = col.bounds; b.Expand(0.1f);
+                    bool hit = false; Vector2 at = default;
+                    foreach (var r in ropes)
+                    {
+                        int n = r.p.Length;
+                        for (int i = Mathf.Max(1, (int)(n * 0.03f)); i < n && !hit; i++)
+                        {
+                            if (r.Speed(i, Dt) < minSpeed) continue;
+                            Vector2 pt = r.p[i], mid = (r.p[i] + r.p[i - 1]) * 0.5f;
+                            if (b.Contains(new Vector3(pt.x, pt.y, b.center.z))) { hit = true; at = pt; }
+                            else if (b.Contains(new Vector3(mid.x, mid.y, b.center.z))) { hit = true; at = mid; }
+                        }
+                        if (hit) break;
+                    }
+                    if (!hit) continue;
+                    thingsHit.Add(col); things.RemoveAt(k);
+                    if (FLogic.HitThing(hero, src, col)) try { onThing?.Invoke(at); } catch { }
+                }
+            }
+
+            static float DistToSegment(Vector2 c, Vector2 a, Vector2 b)
+            {
+                Vector2 ab = b - a; float l2 = ab.sqrMagnitude;
+                float tt = l2 > 1e-8f ? Mathf.Clamp01(Vector2.Dot(c - a, ab) / l2) : 0f;
+                return (c - (a + ab * tt)).magnitude;
+            }
+
+            /// the crack: when the tip has come round ahead of him (or a moment after the sweep ended)
+            void CrackCheck(float u, float facing)
+            {
+                if (cracked) return;
+                var mid = ropes[ropes.Count / 2];
+                Vector2 hand = mid.p[0], tip = mid.p[mid.p.Length - 1], d = tip - hand;
+                float a = Mathf.DeltaAngle(facing, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
+                if (!((u >= KeyT[1] * 0.6f && a >= 10f && a <= 100f) || u >= KeyT[1] + Tau + 0.02f)) return;
+                cracked = true;
+                float ta = Mathf.Atan2(tip.y - mid.p[mid.p.Length - 2].y, tip.x - mid.p[mid.p.Length - 2].x) * Mathf.Rad2Deg;
+                LashCrack(tip, ta, kind, hero, heroSr);
+                try { onCrack?.Invoke(0, tip); } catch (System.Exception e) { FlagellantPlugin.Log.LogWarning("Lash crack: " + e.Message); }
+            }
+
+            void Draw()
+            {
+                float u = t / scale;
+                float alpha = 1f - Mathf.Pow(Mathf.Clamp01((u - RetractAt) / Retract), 2f);
+                foreach (var r in ropes) r.Draw(alpha, spriteLen);
+                PlaceHandle(grip, WhipHand(hero), Mathf.Atan2(hero.transform.right.y, hero.transform.right.x) * Mathf.Rad2Deg + HandleAng(u));
             }
 
             public static int Out; bool counted;                                           // (lashes out now: the idle whip hides meanwhile)
             bool lashed;
             void OnDestroy() { if (counted) { counted = false; Out = Mathf.Max(0, Out - 1); } if (lashed) { lashed = false; Lashing = Mathf.Max(0, Lashing - 1); } }
-
-            /// the crack of the tip: a white star flash and a spray of sparks in the lash's colour
-            void Crack(Vector2 at, float a)
-            {
-                var s = Art.Get("whip", "crack", 42f);
-                if (s != null)
-                {
-                    var g = new GameObject("Flagellant_whipCrack");
-                    g.transform.position = new Vector3(at.x, at.y, 0f);
-                    g.transform.rotation = Quaternion.Euler(0f, 0f, a + 45f);
-                    g.transform.localScale = Vector3.one * 1.3f;
-                    var r = g.AddComponent<SpriteRenderer>(); r.sprite = s;
-                    r.color = Color.Lerp(Color.white, kind.trail, 0.3f);
-                    if (heroSr != null) { r.sortingLayerID = heroSr.sortingLayerID; r.sortingOrder = heroSr.sortingOrder + 33; }
-                    if (GameFx.PreviewLayer >= 0) g.layer = GameFx.PreviewLayer;
-                    var fl = g.AddComponent<FxLife>(); fl.life = 0.09f; fl.grow = 2.4f;
-                }
-                for (int k = 0; k < 7; k++)                                                        // sparks flying off the tip
-                {
-                    float sa = (a + Random.Range(-70f, 70f)) * Mathf.Deg2Rad;
-                    var v = new Vector2(Mathf.Cos(sa), Mathf.Sin(sa)) * Random.Range(1.5f, 3.2f);
-                    FLogic.Fx("spark", at, Random.Range(0f, 360f), Random.Range(0.6f, 1.0f), Color.Lerp(Color.white, kind.trail, 0.5f), Random.Range(0.12f, 0.22f), hero, 34, 0.6f, null, v);
-                }
-            }
-        }        // ---------------- Sinner's Strike: he vanishes in a dark beam, lands in dust, each blow breaks armour
+        }
+        // ---------------- Sinner's Strike: he vanishes in a dark beam, lands in dust, each blow breaks armour
         // (no round glows here: only the beam and the dust of those game effects are kept)
         public static void SinnerVanish(Vector2 from) =>
             GameFx.Spawn("Hunter_Step_Beamup", from, 0f, 0.8f, DarkBlood, 1.5f, null, new[] { "Hunter_Step_Beamup", "DustParticle_OnAttack" });
@@ -467,22 +606,24 @@ namespace FlagellantMod
             }
         }
 
-        // ---------------- Quick Snap: the lash shoots out dead straight, cracks on the first enemy (or at full reach), comes back
+        // ---------------- Quick Snap (2.7.5): thrown dead straight ahead as a rolling loop that runs out to the tip; when
+        // the lash is straight its tip cracks (the hit), then he jerks it back and a ripple runs down it as it comes in
         public const float SnapOut = 0.07f, SnapHold = 0.04f, SnapBack = 0.1f;
-        /// starts the lash; returns when its tip arrives (the moment of the hit)
+        /// starts the lash; returns when its tip arrives (the moment of the hit), at his attack speed
         public static float Snap(Character ch, float len)
         {
             if (ch == null) return 0f;
             var go = new GameObject("Flagellant_snap");
-            var s = go.AddComponent<FxSnap>(); s.hero = ch; s.style = WhipStyle(ch); s.len = len;
-            return SnapOut;
+            var s = go.AddComponent<FxSnap>(); s.hero = ch; s.style = WhipStyle(ch); s.len = len; s.scale = SwingScale(ch);
+            return SnapOut * s.scale;
         }
 
         public class FxSnap : MonoBehaviour
         {
-            public Character hero; public string style = "leather"; public float len = 3f;
-            WhipKind kind; SpriteRenderer[] segs; SpriteRenderer tip, heroSr, held;
-            float t, face; bool cracked;
+            public Character hero; public string style = "leather"; public float len = 3f, scale = 1f;
+            const float Dt = 1f / 600f, Loop = 0.16f, Ripple = 0.12f;
+            WhipKind kind; Rope rope; SpriteRenderer heroSr, grip; Vector2 fwd, side;
+            float t, acc, spriteLen = 0.19f, curLe; bool cracked, started;
 
             void Start()
             {
@@ -491,53 +632,68 @@ namespace FlagellantMod
                 var tp = Art.Get("whip", style + "_tip", 42f);
                 if (seg == null || hero == null) { Destroy(gameObject); return; }
                 try { heroSr = hero.heroSprite; } catch { }
-                held = null; Lashing++; lashed = true; LastLash = Time.time;
-                face = Mathf.Atan2(hero.transform.right.y, hero.transform.right.x) * Mathf.Rad2Deg;   // strictly straight: the line is fixed
-                int n = Mathf.Clamp(Mathf.RoundToInt(len * 42f / Mathf.Max(2f, seg.rect.width - 2f)), 4, 48);
-                segs = new SpriteRenderer[n];
-                for (int i = 0; i < n; i++) segs[i] = LashPiece(transform, seg, heroSr, 31);
-                tip = tp != null ? LashPiece(transform, tp, heroSr, 32) : null;
-                Update();
-                if (tip != null) LashTrail(tip.gameObject, kind, heroSr, 0.1f);
+                Lashing++; lashed = true; LastLash = Time.time;
+                spriteLen = Mathf.Max(0.05f, seg.rect.width / 42f);
+                fwd = ((Vector2)hero.transform.right).normalized;               // strictly straight: the line is fixed
+                side = new Vector2(fwd.y, -fwd.x);                              // his right side
+                len = Mathf.Max(0.2f, len - HandLen);
+                int n = Mathf.Clamp(Mathf.RoundToInt(len / spriteLen * 1.1f), 10, 40) + 1;
+                rope = new Rope { len = len, p = new Vector2[n], q = new Vector2[n], aim = new Vector2[n] };
+                rope.segs = RopePieces(transform, seg, n - 1, heroSr);
+                rope.tip = tp != null ? LashPiece(transform, tp, heroSr, 32) : null;
+                Aim(0f);
+                for (int i = 0; i < n; i++) { rope.p[i] = rope.aim[i]; rope.q[i] = rope.aim[i]; }
+                grip = HandlePiece(transform, style, hero, heroSr);
+                started = true;
+                rope.Draw(1f, spriteLen);
+                PlaceHandle(grip, WhipHand(hero), Mathf.Atan2(fwd.y, fwd.x) * Mathf.Rad2Deg);
+                if (rope.tip != null) LashTrail(rope.tip.gameObject, kind, heroSr, 0.1f);
             }
 
-            static float EaseOut(float x) { x = Mathf.Clamp01(x); return 1f - (1f - x) * (1f - x) * (1f - x); }
+            /// where the points should be: the part out to the fold lies on the line, the rest is folded back under it
+            /// (the loop) - the fold runs out until the lash is straight; after the crack a ripple runs down it
+            void Aim(float u)
+            {
+                Vector2 hand = WhipHand(hero) + fwd * HandLen;                          // out of the handle's end
+                float uo = EaseOut3(u / SnapOut);
+                float le = len * (0.3f + 0.7f * EaseOut3(u / (SnapOut * 0.6f)));
+                float lc = u < SnapOut ? Mathf.Lerp(le * 0.5f, le, uo) : le;
+                if (u > SnapOut + SnapHold) { float b = EaseOut3((u - SnapOut - SnapHold) / SnapBack); le = len * (1f - 0.85f * b); lc = le; }
+                float w = u < SnapOut ? Loop * (1f - uo) : 0f;
+                float rip = u < SnapOut ? 0f : Ripple * Mathf.Exp(-(u - SnapOut) * 22f);
+                int n = rope.p.Length;
+                for (int i = 0; i < n; i++)
+                {
+                    float s = le * i / (n - 1), along, sd;
+                    if (s <= lc) { along = s; sd = 0f; } else { along = 2f * lc - s; sd = w; }
+                    float r = along / Mathf.Max(len, 1e-3f);
+                    sd += rip * r * Mathf.Sin((r * 2.2f - (u - SnapOut) * 9f) * Mathf.PI * 2f);
+                    rope.aim[i] = hand + fwd * along + side * sd;
+                }
+                curLe = le;
+            }
 
             void Update()
             {
-                if (hero == null || segs == null) { Destroy(gameObject); return; }
-                t += Time.deltaTime;
-                Vector2 hand = WhipHand(hero);                                                  // the left hand, as it moves
-                float L = t < SnapOut ? Mathf.Lerp(0.15f, len, EaseOut(t / SnapOut))
-                    : t < SnapOut + SnapHold ? len
-                    : len * (1f - 0.95f * EaseOut((t - SnapOut - SnapHold) / SnapBack));
-                float alpha = t < SnapOut + SnapHold ? 1f : 1f - Mathf.Clamp01((t - SnapOut - SnapHold) / SnapBack);
-                int n = segs.Length; float step = L / n;
-                Vector2 p = hand;
-                // a small ripple runs down the taut lash right after the crack
-                float ripple = cracked ? 7f * Mathf.Exp(-(t - SnapOut) * 18f) : 2f;
-                for (int i = 0; i <= n; i++)
+                if (hero == null || !started) { if (started) Destroy(gameObject); return; }
+                acc += Time.deltaTime;
+                int steps = 0, n = rope.p.Length;
+                while (acc >= Dt && steps < 40)
                 {
-                    float f = i / (float)n;
-                    float a = face + ripple * f * Mathf.Sin((f * 3f - t * 9f) * Mathf.PI * 2f);
-                    Vector2 d = new Vector2(Mathf.Cos(a * Mathf.Deg2Rad), Mathf.Sin(a * Mathf.Deg2Rad));
-                    if (i < n)
+                    acc -= Dt; steps++; t += Dt;
+                    float u = t / scale;
+                    Aim(u);
+                    rope.Step(0.6f, 0.08f, 0.99f, curLe / (n - 1));
+                    if (!cracked && u >= SnapOut)
                     {
-                        var s = segs[i];
-                        s.transform.position = new Vector3(p.x + d.x * step * 0.5f, p.y + d.y * step * 0.5f, 0f);
-                        s.transform.rotation = Quaternion.Euler(0f, 0f, a);
-                        s.color = new Color(1f, 1f, 1f, alpha);
-                        p += d * step;
-                    }
-                    else if (tip != null)
-                    {
-                        tip.transform.position = new Vector3(p.x, p.y, 0f);
-                        tip.transform.rotation = Quaternion.Euler(0f, 0f, a);
-                        tip.color = new Color(1f, 1f, 1f, alpha);
+                        cracked = true;
+                        LashCrack(rope.p[n - 1], Mathf.Atan2(fwd.y, fwd.x) * Mathf.Rad2Deg, kind, hero, heroSr, 1.1f, 5);
                     }
                 }
-                if (!cracked && t >= SnapOut) { cracked = true; LashCrack(p, face, kind, hero, heroSr, 1.1f, 5); }
-                if (t >= SnapOut + SnapHold + SnapBack) Destroy(gameObject);
+                float uu = t / scale;
+                rope.Draw(uu < SnapOut + SnapHold ? 1f : 1f - Mathf.Clamp01((uu - SnapOut - SnapHold) / SnapBack), spriteLen);
+                PlaceHandle(grip, WhipHand(hero), Mathf.Atan2(fwd.y, fwd.x) * Mathf.Rad2Deg);
+                if (uu >= SnapOut + SnapHold + SnapBack) Destroy(gameObject);
             }
 
             bool lashed;

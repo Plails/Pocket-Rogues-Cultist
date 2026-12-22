@@ -90,7 +90,7 @@ namespace FlagellantMod
             cr != null && !(cr is Character) && cr.alive && cr.gameObject.activeInHierarchy &&
             cr.faction != ch.faction && cr.faction != c.Factions.Human && cr.faction != c.Factions.Environment;
 
-        static int Mask(Character ch)
+        public static int Mask(Character ch)
         {
             try { int m = ch.ctrl.targets; if (m != 0) return m; } catch { }
             return Physics2D.DefaultRaycastLayers;
@@ -121,14 +121,52 @@ namespace FlagellantMod
         {
             BoxesHit = 0;
             foreach (var col in Physics2D.OverlapCircleAll(at, r, Mask(ch) | WallMask(src)))
+                if (HitThing(ch, src, col)) BoxesHit++;
+        }
+
+        /// (2.7.7) a thing a blow can hit that is not a creature: chests, barrels, boxes, pots (Container), levers and
+        /// such (ActivateOnAttack), breakable walls, a boss's separate body parts
+        public static bool IsThing(Collider2D col)
+        {
+            if (col == null || !col.gameObject.activeInHierarchy) return false;
+            if (col.GetComponent<Creature>() != null) return false;
+            return col.GetComponent<Container>() != null || col.GetComponent<ActivateOnAttack>() != null
+                || col.GetComponent<DestroyableWall>() != null || col.GetComponent<BodyPartGetDamage>() != null;
+        }
+
+        /// (2.7.7) the game's own hit on such a thing, as its ordinary blow does it (Controller.OverlapAttackEventCoroutine):
+        /// the splinters, the container damage with the chest-breaking bonus and the "destroys containers" weapon effect,
+        /// the hit-stop; nothing behind a wall
+        public static bool HitThing(Character ch, Controller src, Collider2D col)
+        {
+            if (ch == null || !IsThing(col)) return false;
+            Vector2 at = col.transform.TransformPoint(col.offset.x, col.offset.y, 0f);
+            try { if (src != null && src.ObstacleToTarget(at, checkDestroyable: false)) return false; } catch { }
+            try
             {
-                if (col == null) continue;
                 if (col.TryGetComponent<Container>(out var box))
-                    try { if (!src.ObstacleToTarget(col.transform.position, checkDestroyable: false)) { box.SetDamage(ch.attackDamageContainers); BoxesHit++; } } catch { }
-                else if (col.TryGetComponent<DestroyableWall>(out var wall))
-                    // a breakable wall: the game's own hit on it (it takes a hit only from close by, like any attack)
-                    try { if (!src.ObstacleToTarget(col.transform.TransformPoint(col.offset.x, col.offset.y, 0f), checkDestroyable: false)) wall.SetDamage(1f, ch.transform.position); } catch { }
+                {
+                    bool destr = false;
+                    try
+                    {
+                        destr = (ch.Weapon != null && Creature.WeaponEffects_Contains(ch.Weapon.effects, WeaponEffects.destroyContainers))
+                             || (ch.ShieldWeapon != null && Creature.WeaponEffects_Contains(ch.ShieldWeapon.effects, WeaponEffects.destroyContainers));
+                    }
+                    catch { }
+                    if (box.DamageParticles != null)
+                        UnityEngine.Object.Destroy(UnityEngine.Object.Instantiate(box.DamageParticles, ((Vector2)ch.transform.position + at) / 2f, Quaternion.identity), 1f);
+                    float dmg = ch.attackDamageContainers;
+                    if (ch.HasPassiveParam(PassiveSkillEffect.EffectTypes.params_containers_destrChest, out var v)) dmg *= v;
+                    box.SetDamage(dmg, false, destr);                                 // (the network source is not needed: the class plays offline)
+                    try { if (src is PlayerController pc) HitStopService.TryFromPlayerContainerHit(pc); } catch { }
+                    return true;
+                }
+                if (col.TryGetComponent<ActivateOnAttack>(out var act)) { act.SetDamage(ch); return true; }
+                if (col.TryGetComponent<DestroyableWall>(out var wall)) { wall.SetDamage(1f, ch.transform.position); return true; }
+                if (col.TryGetComponent<BodyPartGetDamage>(out var part)) { part.SetDamage(ch.DamageFull, src); return true; }
             }
+            catch (Exception e) { FlagellantPlugin.Log.LogWarning("Hit thing " + col.name + ": " + e.Message); }
+            return false;
         }
 
         /// walls and breakable walls (what stops a lash)
@@ -184,22 +222,6 @@ namespace FlagellantMod
                 res.Add(cr);
             }
             HitContainers(ch, src, z.center, z.radius);
-            return res.OrderBy(t => ((Vector2)t.transform.position - me).sqrMagnitude).ToList();
-        }
-
-        /// everyone the lash reaches: in front of him (a 150 degree sector) as far as the whip is long, in sight
-        static List<Creature> WhipTargets(Character ch, Controller src, float len)
-        {
-            Vector2 me = ch.transform.position, fwd = ch.transform.right;
-            var res = new List<Creature>();
-            foreach (var cr in Enemies(ch, me, len + 0.2f))
-            {
-                Vector2 d = (Vector2)cr.transform.position - me;
-                if (d.sqrMagnitude > 0.04f && Vector2.Angle(fwd, d) > 75f) continue;
-                try { if (src.ObstacleToTarget(cr.transform.position)) continue; } catch { }
-                res.Add(cr);
-            }
-            HitContainers(ch, src, me + fwd * (len * 0.5f), len * 0.5f);
             return res.OrderBy(t => ((Vector2)t.transform.position - me).sqrMagnitude).ToList();
         }
 
@@ -319,35 +341,32 @@ namespace FlagellantMod
             }
         }
 
+        /// (2.7.5) ONE whip, a rope (FV.FxWhip): it hits whoever it really passes through - no fan in front of him any
+        /// more; (2.7.6) ONE smooth swing, one blow, one poisoning. A wall in front cuts the lash short (it never passes through one)
         static IEnumerator PoisonLash(Character ch, Controller src, SkillLvl sl, DamageStruct dmg, int lvl)
         {
             int l = L(lvl);
-            GameFx.Slash(src, RangePct(sl, lvl));                                 // the game's own weapon trail
-            // ONE whip comes out of his hand and lashes there and back; each blow lands exactly when its tip cracks
             float reach0 = GameZone(ch, RangePct(sl, lvl)).reach;
             {
-                // a wall in front cuts the lash short (it never passes through one)
                 float full = FV.WhipLength(ch, reach0);
                 float wallAt = ToWall(src, ch.transform.position, ch.transform.right, full);
                 if (wallAt < full) reach0 *= wallAt / full;
             }
-            var snaps = FV.LashWhip(ch, reach0);
-            float whip = FV.WhipLength(ch, reach0);                               // the hits go as far as the lash reaches
-            float waited = 0f;
-            for (int k = 0; k < 2 && ch != null && ch.alive; k++)
-            {
-                float at = k == 0 ? snaps.x : snaps.y;
-                if (at > waited) { yield return new WaitForSeconds(at - waited); waited = at; }
-                if (ch == null || !ch.alive) yield break;
-                var hitNow = WhipTargets(ch, src, whip);
-                foreach (var t in hitNow)
+            var felt = new bool[1];                                               // the shake and crack sound once
+            FV.LashWhip(ch, src, reach0,
+                (t, blow) =>
                 {
+                    if (ch == null || !ch.alive || t == null) return;
                     bool undead = t is Mob mu && mu.mobClass == Mob.MobClassess.undead;
                     Strike(ch, src, sl, lvl, dmg, t, l >= 25 && undead ? 1.4f : 1f);
-                }
-                if (hitNow.Count > 0 || BoxesHit > 0)                                     // the tip struck someone or something
-                    FV.WhipImpact(hitNow.Count > 0 ? (Vector2)hitNow[0].transform.position : (Vector2)ch.transform.position + (Vector2)ch.transform.right * whip);
-            }
+                    if (!felt[blow]) { felt[blow] = true; FV.WhipImpact(t.transform.position); }
+                },
+                (blow, tip) => { },
+                at =>                                                               // (2.7.7) a chest, barrel, lever... the rope passed through
+                {
+                    if (!felt[0]) { felt[0] = true; FV.WhipImpact(at); }
+                });
+            yield break;
         }
         /// three blows: each knocks the target far back and carries the hero to the next target
         static IEnumerator SinnerStrike(Character ch, Controller src, SkillLvl sl, DamageStruct dmg, int lvl)
@@ -684,9 +703,21 @@ namespace FlagellantMod
                 float hitAt = Mathf.Max(0f, a - Mathf.Sqrt(Mathf.Max(0f, (br + 0.12f) * (br + 0.12f) - side * side)));   // where the line enters its body
                 if (target == null || hitAt < along) { target = t; along = Mathf.Min(hitAt, reach); }
             }
-            float len = target != null ? Mathf.Max(0.3f, along + 0.1f) : reach;
+            // (2.7.7) a chest, barrel, lever... on the line stops the lash too: the nearer of the two takes the blow
+            Collider2D thing = null; float thingAt = float.MaxValue;
+            try
+            {
+                foreach (var h in Physics2D.RaycastAll(hand, fwd, reach, Mask(ch) | WallMask(src)))
+                    if (h.collider != null && h.distance < thingAt && IsThing(h.collider)) { thing = h.collider; thingAt = h.distance; }
+            }
+            catch { }
+            if (thing != null && (target == null || thingAt < along)) { target = null; along = thingAt; }
+            else thing = null;
+            float len = target != null || thing != null ? Mathf.Max(0.3f, along + 0.1f) : reach;
             float arrive = FV.Snap(ch, len);
             if (arrive > 0f) yield return new WaitForSeconds(arrive);
+            if (ch == null) yield break;
+            if (thing != null) { if (HitThing(ch, src, thing)) FV.WhipImpact(hand + fwd * along); yield break; }
             HitContainers(ch, src, hand + fwd * len, 0.35f);
             if (target == null || ch == null || !ch.alive || !target.alive) yield break;
             bool far = along >= max * 0.75f;                                  // struck at (nearly) the full reach

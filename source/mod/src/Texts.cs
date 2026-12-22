@@ -25,8 +25,8 @@ namespace FlagellantMod
                 "The Martyr strikes with a blood-coloured swing.\nDuration: instant."),
             [S + "poisonLash"] = ("Ядовитый хлёст", "Poison Lash"),
             [S + "poisonLash_dsc"] = (
-                "Мученик совершает хлыстом в левой руке два взмаха: один справа налево, другой слева направо. Каждый удар наносит урон и заполняет шкалу отравления.\nДлительность: мгновенная.",
-                "The Martyr makes two swings: right to left, then left to right. Each blow deals damage and fills the poison gauge.\nDuration: instant."),
+                "Мученик заносит хлыст в правой руке из-за плеча и одним широким взмахом проводит им справа налево. Удар наносит урон и заполняет шкалу отравления.\nДлительность: мгновенная.",
+                "The Martyr brings the whip in his right hand from behind his shoulder in one wide swing, right to left. The blow deals damage and fills the poison gauge.\nDuration: instant."),
             [S + "penanceHammer"] = ("Молот покаяния", "Hammer of Penance"),
             [S + "penanceHammer_dsc"] = (
                 "Мученик заносит тяжёлый шипастый шар над головой и с размаху обрушивает его на землю перед собой.\nДлительность: увеличенная (примерно на 80% дольше обычной атаки, зарядка не требуется).",
@@ -61,7 +61,7 @@ namespace FlagellantMod
                 "The Martyr lashes himself with the flail and falls into religious ecstasy, his body turns crimson. The less health he has, the stronger the frenzy."),
             [S + "quickSnap"] = ("Быстрый Щелчок", "Quick Snap"),
             [S + "quickSnap_dsc"] = (
-                "Мученик делает хлыстом в левой руке молниеносный выпад строго по прямой линии на большую дистанцию. Кончик хлыста наносит точечный удар по первой цели на пути.\nДлительность: мгновенная (ускоренная анимация).",
+                "Мученик делает хлыстом в правой руке молниеносный выпад строго по прямой линии на большую дистанцию. Кончик хлыста наносит точечный удар по первой цели на пути.\nДлительность: мгновенная (ускоренная анимация).",
                 "The Martyr makes a lightning lunge with the lash in a dead straight line over a long distance. The tip of the whip strikes the first target on its way.\nDuration: instant (sped-up animation)."),
             ["FLG/Line/snapLine"] = ("Удар по прямой на большую дистанцию, по первой цели на пути", "Strikes in a straight line far ahead, the first target on the way"),
             ["FLG/Line/snapCrit"] = ("Удар на максимальной дистанции всегда критический", "A hit at the maximum distance is always critical"),
@@ -73,7 +73,7 @@ namespace FlagellantMod
 
             // ---- stat lines under the descriptions ({VALUE} = the value for the level, with the next level's) ----
             ["FLG/Line/hits"] = ("Количество ударов: {VALUE}", "Number of blows: {VALUE}"),
-            ["FLG/Line/whipReach"] = ("Хлыст бьёт на всю свою длину, перед собой", "The lash hits as far as it reaches, in front of him"),
+            ["FLG/Line/whipReach"] = ("Урон получают те, через кого прошёл хлыст", "Hits whoever the lash passes through"),
             ["FLG/Line/undead"] = ("Урон по нежити: +{VALUE}%", "Damage to the undead: +{VALUE}%"),
             ["FLG/Line/heavyCrit"] = ("Шанс крита по целям в тяжёлой броне: +{VALUE}%", "Crit chance against heavily armoured targets: +{VALUE}%"),
             ["FLG/Line/hpCost"] = ("Стоимость: {VALUE}% ОЗ", "Cost: {VALUE}% HP"),

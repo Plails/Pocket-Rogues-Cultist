@@ -115,6 +115,7 @@ namespace FlagellantMod
         static readonly int[] T_Rain = { 100, 104, 108, 113, 117, 121, 125, 129, 133, 138, 142, 146, 150, 154, 158, 163, 167, 171, 175, 179, 183, 188, 192, 196, 200 };
         static readonly int[] T_Hammer = Enumerable.Range(0, 25).Select(i => 130 + 5 * i).ToArray();          // 130 .. 250
         public static readonly float[] T_HammerArmor = Enumerable.Range(0, 25).Select(i => i < 24 ? 25f + i : 50f).ToArray();   // 25 .. 48, 50
+        static readonly int[] T_Lash = T_Strike.Select(v => (int)Math.Round(v * 1.5, MidpointRounding.AwayFromZero)).ToArray();   // 120 .. 233: one blow = the old two (the 2nd one did half)
         static readonly int[] T_Snap = Enumerable.Range(0, 25).Select(i => i < 24 ? 70 + 2 * i : 120).ToArray();   // 70 .. 116, 120
         public static readonly float[] T_SnapSpeed = Enumerable.Range(1, 25).Select(l => l >= 25 ? 30f : l >= 12 ? 20f : 10f).ToArray();
         static readonly int[] T_Wrath = {100, 105, 110, 116, 121, 126, 131, 136, 142, 147, 152, 157, 162, 168, 173, 178, 183, 189, 194, 199, 204, 209, 215, 220, 225 };
@@ -356,14 +357,15 @@ namespace FlagellantMod
                     Tab(Inj(Stat, 10f, 0f, stat: SkillDamageInjectContainer.StatEffects.Bleed), Steps(0, 10f, 12, 20f, 25, 30f)),
                     heavyHands != null ? Inj(Deb, 25f, 0f, 25, 50, debuff: heavyHands, time: 6f) : null);
 
-            // Poison Lash: two swings, each dealt 80..155 (blunt), poison gauge 10/20/30, Weakness -30% from 12, +40% vs undead at 25
+            // Poison Lash (2.7.6, the user: one smooth swing, one poisoning): ONE swing dealt 120..233 (slashing), poison gauge
+            // 15/30/45 (x1.5 of the old per-blow values: the old 2nd blow did half - the game's defence after a hit), Weakness -30% from 12, +40% vs undead at 25
             // (the user had Poison Lash and Martyr's Hand swap places: Poison Lash sits in the top row, Martyr's Hand in the right row)
             var s2 = Make(bone, "poisonLash", SO_Skill.SkillType.StrengthSkill, Def(bers.skills_Power, 0));
             s2.animationID = A;
             foreach (var l in AllLvls(s2))
                 SetInj(l, slash,                                                   // a whip cuts (the user: slashing, not blunt)
-                    MainTab(T_Strike, 3), Line("hits", 2f, icon: dmgIco), Line("whipReach", 0f, icon: rangeIco), NoLine(Inj(Range, 50f, 0f)), Inj(Repl, 100f, 0f, dmg: slash),
-                    Tab(Inj(Stat, 10f, 0f, stat: SkillDamageInjectContainer.StatEffects.Poison), Steps(0, 10f, 12, 20f, 25, 30f)),
+                    MainTab(T_Lash, 5), Line("hits", 1f, icon: dmgIco), Line("whipReach", 0f, icon: rangeIco), NoLine(Inj(Range, 50f, 0f)), Inj(Repl, 100f, 0f, dmg: slash),
+                    Tab(Inj(Stat, 15f, 0f, stat: SkillDamageInjectContainer.StatEffects.Poison), Steps(0, 15f, 12, 30f, 25, 45f)),
                     weakness != null ? Inj(Deb, 30f, 0f, 12, 50, debuff: weakness, time: 6f) : null,
                     Line("undead", 40f, 25, icon: dmgIco));
 

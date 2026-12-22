@@ -22,9 +22,9 @@ namespace FlagellantMod
                 if (R == null || L == null) return;
                 Sprite club = ch.Weapon != null ? ch.Weapon.EquipSprite : null;
                 // (2.6.7) the whip is always in his right hand, folded; its look follows the whip worn, the plain leather one
-                // without; while it lashes only its handle stays in the hand
+                // without; (2.7.8) while it lashes the hand is empty: the lash effect draws the handle itself, turning with the swing
                 string style = ch.ShieldWeapon != null && Weapons.IsWhip(ch.ShieldWeapon) ? ch.ShieldWeapon.Name.Substring(4) : "leather";
-                Sprite whip = Weapons.Held(style, FV.LashOut()) ?? (ch.ShieldWeapon != null ? ch.ShieldWeapon.EquipSprite : null);
+                Sprite whip = FV.LashOut() ? null : Weapons.Held(style, false) ?? (ch.ShieldWeapon != null ? ch.ShieldWeapon.EquipSprite : null);
                 if (L.sprite != club) L.sprite = club;
                 if (!L.flipX) L.flipX = true;
                 if (R.sprite != whip) R.sprite = whip;
