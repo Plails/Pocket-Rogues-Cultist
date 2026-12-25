@@ -18,7 +18,7 @@
 
 ## Установка
 
-Святилище входит в общий архив набора — см. главный `README.md` (Releases → `MartyrAndSanctum_PocketRogues_vX.Y.Z.zip`,
+Святилище входит в общий архив набора (Releases → `MartyrAndSanctum_PocketRogues_vX.Y.Z.zip`,
 распаковать в папку игры). Сам мод лежит в `BepInEx/plugins/OccultSanctum`. Настройки появятся в
 `BepInEx/config/custom.pocketrogues.occultsanctum.cfg` (вкл./выкл., шанс врат на этаже, с какого по какой этаж,
 шанс секретной комнаты, число врагов `EnemiesPercent`: 100 — как в склепе игры).
